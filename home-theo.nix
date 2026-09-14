@@ -237,12 +237,14 @@
             yzhang.markdown-all-in-one # Recommended by Foam
           ])
           ++ (with vscode-extensions.extensions.x86_64-linux.open-vsx; [
+            adguard.tokenguard-copilot # Support for OpenAI-compatible endpoints in Copilot Chat
             ggml-org.llama-vscode
           ])
           ++ (with vscode-extensions.extensions.x86_64-linux.vscode-marketplace; [
             ondohotola.betterbird-external-editor
           ]);
         userSettings = {
+          "chat.disableAIFeatures" = false; # Activate Copilot Chat extension with my own API endpoint
           "editor.unicodeHighlight.nonBasicASCII" = false;
           "editor.wordWrap" = "on";
           "editor.wordWrapColumn" = 72;
