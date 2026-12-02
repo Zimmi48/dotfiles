@@ -1,1 +1,1 @@
-{ system.nixos.tags = [ "llama-router" ]; }
+{ system.nixos.tags = [ "openwebui" ]; }

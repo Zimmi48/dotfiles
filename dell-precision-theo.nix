@@ -226,6 +226,7 @@ in
     8010
     8011
     8012
+    8015 # Open WebUI (below)
   ];
 
   # llama.cpp server, used for FIM code completion (llama.vscode).
@@ -352,7 +353,9 @@ in
                   name = "Notes and emails";
                   url = "http://127.0.0.1:8014/mcp";
                   useProxy = true;
-                  enabled = true;
+                  # Off by default: the local models are too small to make
+                  # good use of it. Open WebUI (below) offers it to Albert.
+                  enabled = false;
                   requestTimeoutSeconds = 120;
                 }
               ];
@@ -543,6 +546,78 @@ in
       };
     };
 
+  # Chat Web UI for both the local models and external ones (Albert API and
+  # RAGaRenn, both OpenAI-compatible). The connections and tools are set
+  # here, not from the admin UI: `ENABLE_PERSISTENT_CONFIG = "False"` makes
+  # the environment win over the settings saved in its database. The
+  # per-model settings are still saved there, and the notes and emails
+  # tool must be made a default of Albert's models from the admin UI
+  # (Admin Panel > Settings > Models > <model> > Tools). Albert keeps no
+  # data; it is unclear for RAGaRenn, which must not get this tool.
+  # Listing the models wakes the on-demand router (but loads no model).
+  # The API keys are in /persist/etc/open-webui.env (root-only), as
+  #   OPENAI_API_KEYS=none;<Albert API key>;<RAGaRenn API key>
+  # in the order of `OPENAI_API_BASE_URLS`.
+  services.open-webui = {
+    enable = true;
+    package = unfree-stable.open-webui;
+    # Reached from the tailnet only, like the llama.cpp servers (see the
+    # firewall above), hence also no login (`WEBUI_AUTH`).
+    host = "0.0.0.0";
+    port = 8015;
+    environmentFile = "/persist/etc/open-webui.env";
+    environment = {
+      SCARF_NO_ANALYTICS = "True";
+      DO_NOT_TRACK = "True";
+      ANONYMIZED_TELEMETRY = "False";
+      WEBUI_URL = "http://dell-precision-theo:8015";
+      WEBUI_AUTH = "False";
+      ENABLE_PERSISTENT_CONFIG = "False";
+      ENABLE_OLLAMA_API = "False";
+      OPENAI_API_BASE_URLS = lib.concatStringsSep ";" [
+        "http://127.0.0.1:8011/v1"
+        "https://albert.api.etalab.gouv.fr/v1"
+        "https://sso-chat.ragarenn.univ-rennes.fr/api"
+      ];
+      # Prefixes tell the external models apart in the model list.
+      OPENAI_API_CONFIGS = builtins.toJSON {
+        "1".prefix_id = "albert";
+        "2".prefix_id = "ragarenn";
+      };
+      TOOL_SERVER_CONNECTIONS = builtins.toJSON [
+        {
+          type = "mcp";
+          url = "http://127.0.0.1:8014/mcp";
+          path = "";
+          auth_type = "none";
+          key = "";
+          config.enable = true;
+          info = {
+            id = "notes-mail-search";
+            name = "Notes and emails";
+          };
+        }
+      ];
+      # Document embeddings from the llama.cpp embedding server, instead
+      # of a model downloaded by Open WebUI itself.
+      RAG_EMBEDDING_ENGINE = "openai";
+      RAG_OPENAI_API_BASE_URL = "http://127.0.0.1:8010/v1";
+      RAG_OPENAI_API_KEY = "none";
+      RAG_EMBEDDING_MODEL = "nomic-embed-text-v1.5";
+    };
+  };
+  # Same reason as for the llama.cpp servers (see `mkLlamaCppServer`).
+  systemd.services.open-webui.serviceConfig = {
+    DynamicUser = lib.mkForce false;
+    User = "open-webui";
+    Group = "open-webui";
+  };
+  users.users.open-webui = {
+    isSystemUser = true;
+    group = "open-webui";
+  };
+  users.groups.open-webui = { };
+
   users.users.llama-cpp = {
     isSystemUser = true;
     group = "llama-cpp";
@@ -567,6 +642,13 @@ in
       user = "llama-cpp";
       group = "llama-cpp";
       mode = "0755";
+    }
+    {
+      # Chats, per-model settings, uploaded documents and the secret key.
+      directory = "/var/lib/open-webui";
+      user = "open-webui";
+      group = "open-webui";
+      mode = "0700";
     }
   ];
 
