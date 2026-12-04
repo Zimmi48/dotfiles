@@ -20,7 +20,7 @@ let
   mkLlamaCppUnit =
     settings:
     let
-      unit =
+      nested =
         (import (pkgs.path + "/nixos/lib/eval-config.nix") {
           inherit pkgs;
           system = null; # reuse the real `pkgs` above instead of building a new one
@@ -29,8 +29,8 @@ let
               services.llama-cpp = {
                 enable = true;
                 package = unfree-stable.llama-cpp.override { cudaSupport = true; };
-              }
-              // settings;
+                inherit settings;
+              };
             }
             {
               system.stateVersion = "26.05";
@@ -41,7 +41,13 @@ let
               boot.loader.grub.enable = false;
             }
           ];
-        }).config.systemd.services.llama-cpp;
+        }).config;
+      # Nothing else checks the assertions of this nested system, e.g. those
+      # about removed options, whose values would be silently ignored.
+      failed = map (a: a.message) (lib.filter (a: !a.assertion) nested.assertions);
+      unit = lib.throwIf (
+        failed != [ ]
+      ) (lib.concatStringsSep "\n" failed) nested.systemd.services.llama-cpp;
     in
     # Only reuse the specific fields the module actually sets (description,
     # after, wantedBy, serviceConfig): its submodule's resolved `config` has
@@ -140,9 +146,6 @@ in
   # This file cannot be persisted with Impermanence because it would be mounted too late
   environment.etc."shadow".source = "/persist/etc/shadow";
 
-  # Related to the use of the Home Manager Impermanence module
-  programs.fuse.userAllowOther = true;
-
   powerManagement.cpuFreqGovernor = lib.mkDefault "powersave";
 
   #  Without the settings below, logind's defaults only suspend to RAM.
@@ -234,34 +237,23 @@ in
     host = "0.0.0.0";
     # 8012 is llama.vscode's own default port for a completion model.
     port = 8012;
-    extraFlags = [
-      "-hf"
-      "bartowski/Qwen2.5-Coder-3B-GGUF:Q5_K_M"
-      # llama.vscode's FIM requests (prefix/suffix + ring buffer chunks of
-      # extra context) can exceed 8192 tokens.
-      "--ctx-size"
-      "16384"
-      "-ngl"
-      "99"
-      "-fa"
-      "on"
-      # Chosen when a chat model shared the RTX A3000 Mobile's 6GB VRAM:
-      # with `-ub 1024` and an f16 KV cache, this instance's compute buffer
-      # allocation failed with "out of memory" (then llama-server
-      # segfaulted) once the chat model was loaded. A 512 micro batch
-      # roughly halves the compute buffer and a q8_0 KV cache halves the KV
-      # cache, at a negligible cost in speed and quality.
-      "-ub"
-      "512"
-      "-b"
-      "1024"
-      "-ctk"
-      "q8_0"
-      "-ctv"
-      "q8_0"
-      "--cache-reuse"
-      "256"
-    ];
+    hf-repo = "bartowski/Qwen2.5-Coder-3B-GGUF:Q5_K_M";
+    # llama.vscode's FIM requests (prefix/suffix + ring buffer chunks of
+    # extra context) can exceed 8192 tokens.
+    ctx-size = 16384;
+    n-gpu-layers = 99;
+    flash-attn = "on";
+    # Chosen when a chat model shared the RTX A3000 Mobile's 6GB VRAM:
+    # with `ubatch-size = 1024` and an f16 KV cache, this instance's compute
+    # buffer allocation failed with "out of memory" (then llama-server
+    # segfaulted) once the chat model was loaded. A 512 micro batch
+    # roughly halves the compute buffer and a q8_0 KV cache halves the KV
+    # cache, at a negligible cost in speed and quality.
+    ubatch-size = 512;
+    batch-size = 1024;
+    cache-type-k = "q8_0";
+    cache-type-v = "q8_0";
+    cache-reuse = 256;
   };
 
   # Second llama.cpp instance, for embeddings
@@ -269,22 +261,16 @@ in
     lib.recursiveUpdate
       (mkLlamaCppServer {
         host = "0.0.0.0";
-        # This instance runs on the CPU only (`-ngl 0` below, plus the GPU
+        # This instance runs on the CPU only (`n-gpu-layers = 0` below, plus the GPU
         # hidden through `CUDA_VISIBLE_DEVICES`); it still uses the shared
         # CUDA-enabled package rather than a CPU-only build, to avoid
         # building/fetching a second llama-cpp package.
         port = 8010;
-        extraFlags = [
-          "-hf"
-          "nomic-ai/nomic-embed-text-v1.5-GGUF"
-          "--embedding"
-          "-ngl"
-          "0"
-          "--ctx-size"
-          "2048"
-          "--ubatch-size"
-          "2048"
-        ];
+        hf-repo = "nomic-ai/nomic-embed-text-v1.5-GGUF";
+        embedding = true;
+        n-gpu-layers = 0;
+        ctx-size = 2048;
+        ubatch-size = 2048;
       })
       {
         description = "llama.cpp HTTP server (embedding model)";
@@ -294,7 +280,7 @@ in
           WorkingDirectory = "/var/lib/llama-cpp-embedding";
           Environment = [
             "LLAMA_CACHE=/var/cache/llama-cpp-embedding"
-            # Even with `-ngl 0`, a visible GPU gets a CUDA context (~200MB
+            # Even with `n-gpu-layers = 0`, a visible GPU gets a CUDA context (~200MB
             # of VRAM) that the GPU models can't spare.
             "CUDA_VISIBLE_DEVICES="
           ];
@@ -319,49 +305,24 @@ in
         # The default model (defined in flake.nix), downloaded on first use.
         # Named like its entry in the cache, so that the two are merged
         # instead of listed twice.
-        modelsPreset.${llamaLargeModel}.hf-repo = "unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF:UD-Q4_K_XL";
-        extraFlags = [
-          # Two models don't fit in memory at once: loading another one
-          # unloads the previous one.
-          "--models-max"
-          "1"
-          # The default margin of 1GB would be a large part of the VRAM left
-          # by the FIM model.
-          "--fit-target"
-          "300"
-          # A single slot, so that a request can use the whole context.
-          "--parallel"
-          "1"
-          # Room for long prompts, such as RAG context or long documents.
-          "--ctx-size"
-          "32768"
-          "-fa"
-          "on"
-          "-ctk"
-          "q8_0"
-          "-ctv"
-          "q8_0"
-          # The Web UI's MCP client reaches the notes-mail-search server
-          # (below) through this proxy, so that it can stay on localhost.
-          "--ui-mcp-proxy"
-          "--ui-config-file"
-          "${pkgs.writeText "llama-ui-config.json" (
-            builtins.toJSON {
-              mcpServers = builtins.toJSON [
-                {
-                  id = "notes-mail-search";
-                  name = "Notes and emails";
-                  url = "http://127.0.0.1:8014/mcp";
-                  useProxy = true;
-                  # Off by default: the local models are too small to make
-                  # good use of it. Open WebUI (below) offers it to Albert.
-                  enabled = false;
-                  requestTimeoutSeconds = 120;
-                }
-              ];
-            }
-          )}"
-        ];
+        models-preset = pkgs.writeText "llama-models.ini" (
+          lib.generators.toINI { } {
+            ${llamaLargeModel}.hf-repo = "unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF:UD-Q4_K_XL";
+          }
+        );
+        # Two models don't fit in memory at once: loading another one
+        # unloads the previous one.
+        models-max = 1;
+        # The default margin of 1GB would be a large part of the VRAM left
+        # by the FIM model.
+        fit-target = 300;
+        # A single slot, so that a request can use the whole context.
+        parallel = 1;
+        # Room for long prompts, such as RAG context or long documents.
+        ctx-size = 32768;
+        flash-attn = "on";
+        cache-type-k = "q8_0";
+        cache-type-v = "q8_0";
       })
       {
         description = "llama.cpp HTTP server (large models, on demand)";
@@ -482,7 +443,7 @@ in
     };
 
   # Read-only search of the notes and of Thunderbird's local mail folders,
-  # as tools (MCP) for the chat model's Web UI. Its keyword index is in the
+  # as tools (MCP) for Open WebUI (below). Its keyword index is in the
   # (impermanent) cache: after a reboot, it is rebuilt from scratch, which
   # takes about a minute. Thunderbird must run here to keep the mail
   # current. The notes are written on several machines: they are pulled
@@ -490,7 +451,7 @@ in
   systemd.services.notes-mail-search =
     let
       home = config.users.users.theo.home;
-      # The script uses the MCP SDK 1.x API (FastMCP), renamed in 2.x.
+      # The script uses the MCP SDK 2.x API (MCPServer, FastMCP in 1.x).
       python = pkgs.python3.withPackages (ps: [ ps.mcp ]);
     in
     {
@@ -526,13 +487,6 @@ in
           "/var/cache/notes-mail-search/index.sqlite"
           "--port"
           "8014"
-          # The Web UI's origin, as forwarded by llama-server's MCP proxy.
-          "--allowed-origin"
-          "http://dell-precision-theo:8011"
-          "--allowed-origin"
-          "http://127.0.0.2:8011"
-          "--allowed-origin"
-          "http://localhost:8011"
         ];
         CacheDirectory = "notes-mail-search";
         ProtectSystem = "strict";

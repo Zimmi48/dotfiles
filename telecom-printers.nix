@@ -49,7 +49,7 @@ in
   }) printers;
 
   # Per-user rather than system-wide (`services.printing.clientConf`): with a
-  # system-wide `User`, root's `lpadmin` in `ensure-printers.service` would
+  # system-wide `User`, root's `lpadmin` in `cups.service` (post-start) would
   # authenticate as this login and be rejected by cupsd ("Non autorisé").
   home-manager.users.theo.home.file.".cups/client.conf".text = ''
     ServerName localhost

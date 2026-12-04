@@ -58,7 +58,7 @@
   services.gpg-agent = {
     enable = true;
     enableSshSupport = true;
-    pinentry.package = pkgs.pinentry-gtk2;
+    pinentry.package = pkgs.pinentry-qt;
   };
 
   services.redshift = {
@@ -83,7 +83,7 @@
         gnumake
         imagemagick
         pandoc
-        texlive.combined.scheme-full
+        texliveFull
         nixfmt
 
         # Applications

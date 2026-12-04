@@ -3,9 +3,16 @@
 
   inputs = {
     # We use the stable NixOS channel as our main input
-    nixpkgs.url = "https://channels.nixos.org/nixos-26.05/nixexprs.tar.xz";
-    nixpkgs-unstable.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.xz";
-    home-manager.url = "github:nix-community/home-manager/release-26.05";
+    nixpkgs.url = "https://channels.nixos.org/nixos-26.11/nixexprs.tar.zst";
+    nixpkgs-unstable.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";
+    # Used for Zotero only: the last version based on a Firefox built by
+    # nixpkgs. Zotero 10 in NixOS 26.11 bundles Mozilla's binary of Firefox
+    # ESR 140 instead, marked as unfree and insecure (end of life), and is thus
+    # not in the binary cache. This version is based on the same end-of-life
+    # Firefox ESR 140, so it is no more secure, but it doesn't need compiling.
+    # To remove once nixpkgs has Zotero 11, based on Firefox ESR 153.
+    nixpkgs-zotero.url = "https://releases.nixos.org/nixos/26.05/nixos-26.05.12707.718f670e8453/nixexprs.tar.xz";
+    home-manager.url = "github:nix-community/home-manager/release-26.11";
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
     impermanence.url = "github:nix-community/impermanence";
     impermanence.inputs.nixpkgs.follows = "nixpkgs";
@@ -19,6 +26,7 @@
       self,
       nixpkgs,
       nixpkgs-unstable,
+      nixpkgs-zotero,
       home-manager,
       impermanence,
       ...
@@ -50,6 +58,7 @@
       # level (e.g. CUDA-enabled packages).
       specialArgs = inputs // {
         inherit unstable unfree-stable unfree-unstable;
+        pinned-zotero = nixpkgs-zotero.legacyPackages.${system}.zotero;
         # Default model of the on-demand llama.cpp router on dell-precision,
         # which its clients on every host must name in their requests. This
         # is the name the router gives it in its cache (see

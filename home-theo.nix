@@ -12,6 +12,7 @@
   pkgs,
   vscode-extensions,
   llamaLargeModel,
+  pinned-zotero,
   ...
 }:
 
@@ -413,7 +414,7 @@
     gpg-agent = {
       enable = true;
       enableSshSupport = true;
-      pinentry.package = pkgs.pinentry-gtk2;
+      pinentry.package = pkgs.pinentry-qt;
     };
 
     redshift = {
@@ -593,14 +594,14 @@
 
         # Applications
         chromium
-        zotero
+        pinned-zotero # see flake.nix
 
         # Development (stable packages)
         gnumake
         imagemagick
         mustache-go
         pandoc
-        texlive.combined.scheme-full
+        texliveFull
         inotify-tools # Useful for dune build --watch in particular
         nixfmt
 
