@@ -152,8 +152,8 @@
           backend = "gpg";
           backends.gpg.program = "${pkgs.gnupg}/bin/gpg";
         };
+        revsets.git-sign-on-push = "~signed() & mine()";
         git = {
-          sign-on-push = true;
           fetch = [
             "upstream"
             "origin"
