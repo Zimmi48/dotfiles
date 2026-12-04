@@ -1,3 +1,4 @@
+# Machine is not maintained, will need to be reinstalled from scratch if reused. Config preserved for reference.
 {
   config,
   lib,

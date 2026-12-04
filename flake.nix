@@ -153,25 +153,6 @@
             { services.xserver.desktopManager.xfce.enable = true; }
           ];
         };
-        "dell-latitude-theo" = nixpkgs.lib.nixosSystem {
-          inherit system specialArgs;
-          modules = commonModules ++ [
-            ./dell-latitude-theo.nix
-            (import ./configuration-base.nix {
-              hostName = "dell-latitude-theo";
-              azerty = true;
-              efi = false;
-              stateVersion = "23.05";
-              user = theo;
-            })
-            (mkUsersModule [
-              {
-                user = theo;
-                stateVersion = "23.05";
-              }
-            ])
-          ];
-        };
         "dell-precision-theo" = nixpkgs.lib.nixosSystem {
           inherit system specialArgs;
           modules = commonModules ++ [
