@@ -79,8 +79,9 @@ nix build ".#nixosConfigurations.$HOSTNAME.config.system.build.toplevel" \
        "${OFFLINE_FLAGS[@]}"
 echo "Build completed."
 echo
+# Use dix from the new configuration, since its command line depends on its version.
 echo "Closure differences:"
-dix "$(realpath /nix/var/nix/profiles/system)" "./nix-builds/$result"
+"./nix-builds/$result/sw/bin/dix" diff "$(realpath /nix/var/nix/profiles/system)" "./nix-builds/$result"
 echo
 echo "Result symlink: nix-builds/$result"
 
@@ -110,7 +111,7 @@ elif [ "$answer" = "s" ] || [ "$answer" = "S" ] || [ "$answer" = "b" ] || [ "$an
               fi
               (printf '%s' "$header" \
                      && printf '\n\n' \
-                     && dix "$(realpath /nix/var/nix/profiles/system)" "./nix-builds/$result") \
+                     && "./nix-builds/$result/sw/bin/dix" diff "$(realpath /nix/var/nix/profiles/system)" "./nix-builds/$result") \
                      | jj describe @- --stdin
               jj describe @-
        fi
