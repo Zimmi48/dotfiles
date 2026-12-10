@@ -4,6 +4,7 @@
   pkgs,
   modulesPath,
   unfree-stable,
+  unfree-unstable,
   llamaLargeModel,
   ...
 }:
@@ -28,7 +29,7 @@ let
             {
               services.llama-cpp = {
                 enable = true;
-                package = unfree-stable.llama-cpp.override { cudaSupport = true; };
+                package = unfree-unstable.llama-cpp.override { cudaSupport = true; };
                 inherit settings;
               };
             }
