@@ -550,7 +550,10 @@
     file.".background-image".source =
       pkgs.nixos-artwork.wallpapers.simple-dark-gray-bottom.gnomeFilePath;
     # The following option cannot be set through programs.emacs.extraConfig
-    file.".emacs".text = "(setq inhibit-startup-screen t)";
+    file.".emacs".text = ''
+      ;;; -*- lexical-binding: t -*-
+      (setq inhibit-startup-screen t)
+    '';
 
     # Disable unicode bindings in CoqIDE, workaround for coq/coq#14856
     file.".config/coq/coqiderc".text = ''
