@@ -63,7 +63,7 @@
         # which its clients on every host must name in their requests. This
         # is the name the router gives it in its cache (see
         # dell-precision-theo.nix), not the one used to download it.
-        llamaLargeModel = "unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF:Q4_K_XL";
+        llamaLargeModel = "unsloth/Qwen4-35B-A3B-GGUF:IQ3_XXS";
       };
       # Define the modules that are imported in every configuration
       commonModules = [

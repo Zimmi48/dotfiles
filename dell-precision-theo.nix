@@ -289,7 +289,7 @@ in
       };
 
   # Third llama.cpp instance, for large models, started on demand by the
-  # units that need it. A 30B MoE model (3B active parameters) doesn't fit
+  # units that need it. A 35B MoE model (3B active parameters) doesn't fit
   # in VRAM, so `--fit` (on by default) keeps part of its expert weights in
   # RAM, next to the FIM model.
   # It runs in router mode, to try other models without changing this
@@ -308,7 +308,14 @@ in
         # instead of listed twice.
         models-preset = pkgs.writeText "llama-models.ini" (
           lib.generators.toINI { } {
-            ${llamaLargeModel}.hf-repo = "unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF:UD-Q4_K_XL";
+            ${llamaLargeModel} = {
+              hf-repo = "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ3_XXS";
+              # Its multi-token prediction head, in the same files, drafts
+              # tokens. This can't be a flag of the router: a model without
+              # such a head would then fail to load.
+              spec-type = "draft-mtp";
+              spec-draft-n-max = 2;
+            };
           }
         );
         # Two models don't fit in memory at once: loading another one
@@ -335,9 +342,12 @@ in
           WorkingDirectory = "/var/lib/llama-cpp-large";
           Environment = [ "LLAMA_CACHE=/var/cache/llama-cpp-large" ];
           Restart = "no";
-          # The default model is ~18GB, memory-mapped: without protection, the
-          # kernel would rather drop its pages (and read them again from
-          # disk for every token) than swap out idle desktop applications.
+          # The default model is ~29GB, memory-mapped, but `--lazy-mode`
+          # (auto: tensors above 4GiB) reads its n-gram embedding table
+          # (11.5GB) from disk on demand, leaving ~17GB of weights to keep in
+          # memory. Without protection, the kernel would rather drop their
+          # pages (and read them again from disk for every token) than swap
+          # out idle desktop applications.
           MemoryLow = "10G";
           Nice = 10;
         };

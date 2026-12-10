@@ -1,1 +1,1 @@
-{ system.nixos.tags = [ "openwebui" ]; }
+{ system.nixos.tags = [ "qwen4" ]; }
