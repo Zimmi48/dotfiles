@@ -322,8 +322,9 @@ in
         # unloads the previous one.
         models-max = 1;
         # The default margin of 1GB would be a large part of the VRAM left
-        # by the FIM model.
-        fit-target = 300;
+        # by the FIM model. 300MB was too little for long system messages
+        # (out of memory in cudaGraphInstantiate).
+        fit-target = 600;
         # A single slot, so that a request can use the whole context.
         parallel = 1;
         # Room for long prompts, such as RAG context or long documents.
