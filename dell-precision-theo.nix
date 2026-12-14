@@ -368,7 +368,7 @@ in
         # hf's own state, e.g. its (large) Xet chunk cache, needs persisted
         # storage too. In the cache, it doesn't disturb the router, which
         # only looks for GGUF files of the repositories.
-        exec sudo -u llama-cpp env \
+        exec sudo -A -u llama-cpp env \
           HF_HUB_CACHE=/var/cache/llama-cpp-large \
           HF_HOME=/var/cache/llama-cpp-large/.huggingface \
           ${pkgs.python3Packages.huggingface-hub}/bin/hf download "$@"
