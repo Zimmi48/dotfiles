@@ -146,6 +146,14 @@ let
       ];
     };
     ragarenn.ids = [ "ilaas/mistral-small-4-119b" ];
+    luj = {
+      # Not listed: the context is from the error on a longer prompt, and
+      # the answer limit is LiteLLM's default `max_tokens`.
+      contextWindow = 524288;
+      maxTokens = 32768;
+      # Its other model (parakeet) is speech-to-text.
+      ids = [ "deepseek-v4.1-flash" ];
+    };
   };
   openclawModels =
     provider:
@@ -159,7 +167,7 @@ let
         name = id;
         input = [ "text" ];
       }
-      // lib.optionalAttrs (models ? contextWindow) { inherit (models) contextWindow; }
+      // lib.filterAttrs (name: _: name != "ids") models
     ) models.ids;
   openclawModelRefs = provider: map (id: "${provider}/${id}") openclawExternalModels.${provider}.ids;
   # The `notes` agent's AGENTS.md, which OpenClaw adds to its prompt. With
@@ -266,6 +274,12 @@ let
           api = "openai-completions";
           models = openclawModels "ragarenn";
         };
+        luj = {
+          baseUrl = "https://inference.luj.fr/v1"; # LiteLLM
+          apiKey = "\${LUJ_API_KEY}";
+          api = "openai-completions";
+          models = openclawModels "luj";
+        };
       };
     };
     mcp.servers.notes-mail = {
@@ -299,9 +313,15 @@ let
         systemAgent.agentId = "notes";
         model = "llama-cpp/${llamaLargeModel}";
         # The model picker.
-        models = lib.genAttrs (openclawModelRefs "albert" ++ openclawModelRefs "ragarenn") (_: { }) // {
-          "llama-cpp/*" = { };
-        };
+        models =
+          lib.genAttrs (lib.concatMap openclawModelRefs [
+            "albert"
+            "ragarenn"
+            "luj"
+          ]) (_: { })
+          // {
+            "llama-cpp/*" = { };
+          };
         skipBootstrap = true; # No generated AGENTS.md, SOUL.md, etc.
         skills = [ ];
         heartbeat.every = "0m"; # No agent turn every 30 minutes
@@ -318,7 +338,11 @@ let
             "write"
             "edit"
           ];
-          modelPolicy.allow = [ "llama-cpp/*" ] ++ openclawModelRefs "albert";
+          modelPolicy.allow = [
+            "llama-cpp/*"
+          ]
+          ++ openclawModelRefs "albert"
+          ++ openclawModelRefs "luj";
         };
         chat = {
           name = "Chat";
@@ -773,6 +797,7 @@ in
   #   OPENCLAW_GATEWAY_TOKEN=<e.g. openssl rand -hex 32>
   #   ALBERT_API_KEY=<…>
   #   RAGARENN_API_KEY=<…>
+  #   LUJ_API_KEY=<…>
   systemd.services.openclaw = {
     description = "OpenClaw gateway (chat UI and agents)";
     wantedBy = [ "multi-user.target" ];
