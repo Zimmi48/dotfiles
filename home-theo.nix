@@ -85,6 +85,9 @@
       rulesDir = ./claude-rules;
       settings = {
         includeCoAuthoredBy = false;
+        # A bell rings in any terminal, also over SSH, when Claude Code needs
+        # attention ("auto" only notifies in a few terminals).
+        preferredNotifChannel = "terminal_bell";
         theme = "dark";
       };
     };
