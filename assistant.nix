@@ -111,4 +111,54 @@ in
       ];
     };
   };
+
+  # Read-only search of the notes and of Thunderbird's local mail folders,
+  # as tools (MCP) for OpenClaw. Its keyword index is in the (impermanent)
+  # cache: after a reboot, it is rebuilt from scratch, which takes about a
+  # minute. Thunderbird must run here to keep the mail current. The notes
+  # are written on several machines: they are pulled (fast-forward only)
+  # before each refresh. After a deploy, restart it to run the new code.
+  systemd.services.notes-mail-search =
+    let
+      # The script uses the MCP SDK 2.x API (MCPServer, FastMCP in 1.x).
+      python = pkgs.python3.withPackages (ps: [ ps.mcp ]);
+    in
+    {
+      description = "Search of the notes and emails, for the local LLM (MCP server)";
+      wantedBy = [ "multi-user.target" ];
+      wants = [ "network-online.target" ];
+      after = [ "network-online.target" ];
+      path = [
+        pkgs.git
+        pkgs.openssh
+      ];
+      environment.GIT_SSH_COMMAND = gitSshCommand;
+      serviceConfig = confinement // {
+        ExecStart = lib.escapeShellArgs [
+          "${python}/bin/python3"
+          "-I"
+          "-B"
+          "${codeDir}/notes-mail-search/notes-mail-search.py"
+          "serve"
+          "--notes-dir"
+          notesDir
+          "--pull-notes"
+          "--thunderbird-dir"
+          "${home}/.thunderbird"
+          "--db"
+          "/var/cache/notes-mail-search/index.sqlite"
+          "--port"
+          "8014"
+        ];
+        CacheDirectory = "notes-mail-search";
+        BindPaths = [ notesDir ];
+        BindReadOnlyPaths = confinement.BindReadOnlyPaths ++ [
+          notesDeployKey
+          "${home}/.thunderbird"
+        ];
+        Nice = 10;
+        IOSchedulingClass = "idle";
+        Restart = "on-failure";
+      };
+    };
 }
