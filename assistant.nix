@@ -59,8 +59,94 @@ let
     RestrictSUIDSGID = true;
     LockPersonality = true;
   };
+
+  # The assistant's service. Its Python environment must match the list in
+  # the repository's flake.nix.
+  assistantPython = pkgs.python3.withPackages (
+    ps: with ps; [
+      caldav
+      icalendar
+      imap-tools
+      itsdangerous
+      jinja2
+      mcp
+      openai
+      pydantic
+      pydantic-ai-slim
+      recurring-ical-events
+      starlette
+      uvicorn
+    ]
+  );
+  assistantPort = 8016;
+  # /persist/etc/assistant/ (root only) contains:
+  # - config.toml: account, folder names and limits (see the repository's
+  #   config.example.toml), given to the units as a credential;
+  # - secrets.env: ASSISTANT_IMAP_USER, ASSISTANT_IMAP_PASSWORD,
+  #   ASSISTANT_DASHBOARD_PASSWORD_HASH (from `assistant hash-password`) and
+  #   ASSISTANT_SESSION_SECRET (e.g. `openssl rand -hex 32`).
+  assistantService = command: {
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    environment.ASSISTANT_CONFIG = "%d/config.toml";
+    serviceConfig = confinement // {
+      ExecStart = lib.escapeShellArgs [
+        "${assistantPython}/bin/python3"
+        "-I"
+        "-B"
+        "${codeDir}/bin/assistant"
+        command
+      ];
+      EnvironmentFile = "/persist/etc/assistant/secrets.env";
+      LoadCredential = "config.toml:/persist/etc/assistant/config.toml";
+      StateDirectory = "assistant";
+      StateDirectoryMode = "0700";
+      # Mail, models and the tailnet only: no other address family.
+      RestrictAddressFamilies = [
+        "AF_INET"
+        "AF_INET6"
+        "AF_UNIX"
+      ];
+      UMask = "0077";
+    };
+  };
 in
 {
+  # The dashboard, on the tailnet only, which also runs what is approved.
+  systemd.services.assistant-dashboard = lib.recursiveUpdate (assistantService "dashboard") {
+    description = "Assistant: dashboard and executor";
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig.Restart = "on-failure";
+  };
+  networking.firewall.interfaces.tailscale0.allowedTCPPorts = [ assistantPort ];
+
+  # E.g. `assistant hash-password`. The commands that need the secrets run
+  # as units instead: `sudo systemctl start assistant-night`.
+  environment.systemPackages = [
+    (pkgs.writeShellScriptBin "assistant" ''
+      exec ${assistantPython}/bin/python3 -I -B ${codeDir}/bin/assistant "$@"
+    '')
+  ];
+
+  # The night run, before the owner gets up, on working days.
+  systemd.services.assistant-night = lib.recursiveUpdate (assistantService "night") {
+    description = "Assistant: night run";
+    serviceConfig.Type = "oneshot";
+  };
+  systemd.timers.assistant-night = {
+    wantedBy = [ "timers.target" ];
+    timerConfig.OnCalendar = "Mon..Fri *-*-* 04:00:00";
+  };
+
+  environment.persistence."/persist".directories = [
+    {
+      directory = "/var/lib/assistant";
+      user = "theo";
+      group = "users";
+      mode = "0700";
+    }
+  ];
+
   # Every Monday night, draft a review of the previous week's daily notes
   # in ~/git/notes/review/, synced through git since the notes are written
   # on several machines.
