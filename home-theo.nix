@@ -494,6 +494,8 @@
       "x-scheme-handler/http" = "firefox.desktop";
       "x-scheme-handler/https" = "firefox.desktop";
       "x-scheme-handler/mailto" = "thunderbird.desktop";
+      # Links to an email by its Message-ID (RFC 2392), as on the assistant's dashboard.
+      "x-scheme-handler/mid" = "thunderbird.desktop";
       "x-scheme-handler/net.thunderbird" = "thunderbird.desktop";
     };
   };
