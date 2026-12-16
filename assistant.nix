@@ -1,0 +1,114 @@
+# The personal assistant's units. Its code is in a private repository,
+# ~/git/assistant, so that it can change without a rebuild: the units run
+# it from there, read-only. That checkout is only updated with its
+# `bin/deploy`, which runs its tests first. Only a new dependency needs a
+# change here.
+#
+# The units run as the user, but see nothing of the home directory besides
+# what they need (`ProtectHome = "tmpfs"`, then bind mounts).
+{
+  config,
+  lib,
+  pkgs,
+  llamaLargeModel,
+  ...
+}:
+
+let
+  home = config.users.users.theo.home;
+  codeDir = "${home}/git/assistant";
+  notesDir = "${home}/git/notes";
+  # GitHub's host key (https://api.github.com/meta): with its home hidden,
+  # ssh doesn't see the user's known_hosts.
+  githubKnownHosts = pkgs.writeText "github-known-hosts" ''
+    github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+  '';
+  # This must work while the user's SSH key is locked, hence a
+  # passphrase-less deploy key, created by hand: GitHub limits it to the
+  # notes repository.
+  notesDeployKey = "${home}/.ssh/notes-deploy-key";
+  gitSshCommand = lib.escapeShellArgs [
+    "ssh"
+    "-F"
+    "/dev/null"
+    "-i"
+    notesDeployKey
+    "-o"
+    "IdentitiesOnly=yes"
+    "-o"
+    "BatchMode=yes"
+    "-o"
+    "UserKnownHostsFile=${githubKnownHosts}"
+  ];
+  # Hardening shared by the units.
+  confinement = {
+    User = "theo";
+    ProtectSystem = "strict";
+    ProtectHome = "tmpfs";
+    BindReadOnlyPaths = [
+      codeDir
+      # The user's git configuration (identity of the commits).
+      "${home}/.config/git"
+    ];
+    PrivateTmp = true;
+    PrivateDevices = true;
+    NoNewPrivileges = true;
+    ProtectKernelTunables = true;
+    ProtectKernelModules = true;
+    ProtectControlGroups = true;
+    RestrictSUIDSGID = true;
+    LockPersonality = true;
+  };
+in
+{
+  # Every Monday night, draft a review of the previous week's daily notes
+  # in ~/git/notes/review/, synced through git since the notes are written
+  # on several machines.
+  # By default Thunderbird only keeps INBOX up to date, but the review counts
+  # emails in all folders from its local indexes.
+  home-manager.users.theo.programs.thunderbird.settings."mail.server.default.check_all_folders_for_new" =
+    true;
+  systemd.timers.weekly-review = {
+    wantedBy = [ "timers.target" ];
+    timerConfig.OnCalendar = "Mon *-*-* 02:00:00";
+  };
+  systemd.services.weekly-review = {
+    description = "Weekly review of the daily notes, by a local LLM";
+    # Not just `requires`: if the server dies, stop waiting for it.
+    bindsTo = [ "llama-cpp-large.service" ];
+    wants = [ "network-online.target" ];
+    after = [
+      "llama-cpp-large.service"
+      "network-online.target"
+    ];
+    path = [
+      pkgs.git
+      pkgs.openssh
+    ];
+    environment.GIT_SSH_COMMAND = gitSshCommand;
+    serviceConfig = confinement // {
+      Type = "oneshot";
+      WorkingDirectory = notesDir;
+      # The review covers the commits of all machines.
+      ExecStartPre = "${pkgs.git}/bin/git pull --quiet --ff-only";
+      ExecStart = lib.escapeShellArgs [
+        "${pkgs.python3}/bin/python3"
+        "-I"
+        "-B"
+        "${codeDir}/weekly-review/weekly-review.py"
+        "--notes-dir"
+        notesDir
+        "--endpoint"
+        "http://127.0.0.1:8013"
+        "--model"
+        llamaLargeModel
+      ];
+      BindPaths = [ notesDir ];
+      BindReadOnlyPaths = confinement.BindReadOnlyPaths ++ [
+        notesDeployKey
+        # Email counts, from Thunderbird's local indexes.
+        "${home}/.thunderbird"
+      ];
+    };
+  };
+}
