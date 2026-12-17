@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""notes-review [--list] [REPO]: go through the assistant's open suggestions.
+
+They are the commits of `origin/assistant/suggestions`, one per suggestion, each with a
+trailer `Suggestion-Id`. For each one shown, answer:
+  t  take it: cherry-pick it onto the current day branch (you can edit it afterwards);
+  d  decline it: an empty commit with `Declined-Suggestion: <id>` and your reason;
+  l  leave it for later (default);
+  q  stop here.
+Suggestions already taken or declined on this day branch aren't shown again. With
+--list, only list them. Then runs notes-sync, so that the assistant sees it at once.
+"""
+
+import os
+import subprocess
+import sys
+
+SUGGESTIONS = "origin/assistant/suggestions"
+
+
+def git(*args, check=True, capture=True):
+    r = subprocess.run(["git", *args], capture_output=capture, text=True)
+    if check and r.returncode:
+        raise SystemExit(f"notes-review: git {args[0]} failed:\n{(r.stderr or '').strip()}")
+    return r
+
+
+def trailer(commit, key):
+    return git("log", "-1", f"--format=%(trailers:key={key},valueonly,separator= )",
+               commit).stdout.strip()
+
+
+def main():
+    args = [a for a in sys.argv[1:] if a != "--list"]
+    if args:
+        os.chdir(args[0])
+    branch = git("symbolic-ref", "--quiet", "--short", "HEAD", check=False).stdout.strip()
+    if not branch.startswith("day/"):
+        raise SystemExit("notes-review: not on a day branch; run notes-day first")
+    git("fetch", "--quiet", "origin", check=False)
+    if git("rev-parse", "--verify", "--quiet", SUGGESTIONS, check=False).returncode:
+        print("No suggestions.")
+        return
+    done = set()
+    for commit in git("rev-list", "origin/main..HEAD").stdout.split():
+        done |= {trailer(commit, "Suggestion-Id"), trailer(commit, "Declined-Suggestion")}
+    done.discard("")
+    todo = [c for c in git("rev-list", "--reverse", "--no-merges",
+                           f"origin/main..{SUGGESTIONS}").stdout.split()
+            if trailer(c, "Suggestion-Id") not in done]
+    if not todo:
+        print("No open suggestions.")
+        return
+    if "--list" in sys.argv:
+        for c in todo:
+            print(git("log", "-1", "--format=%h %s", c).stdout.strip())
+        return
+    changed = False
+    for n, c in enumerate(todo, 1):
+        sid = trailer(c, "Suggestion-Id")
+        print(f"\n=== Suggestion {n}/{len(todo)} ({sid}) ===")
+        git("--no-pager", "show", "--stat", "--patch", "--format=%B", c, capture=False)
+        answer = input("[t]ake, [d]ecline, [l]eave, [q]uit? ").strip().lower()[:1]
+        if answer == "q":
+            break
+        if answer == "t":
+            r = git("cherry-pick", c, check=False, capture=False)
+            if r.returncode:
+                git("cherry-pick", "--abort", check=False)
+                print("It doesn't apply to your notes any more: left for later.")
+                continue
+            changed = True
+        elif answer == "d":
+            reason = input("Why? (optional, Enter to skip) ").strip()
+            subject = git("log", "-1", "--format=%s", c).stdout.strip()
+            message = f"Decline suggestion: {subject}\n\n"
+            message += f"{reason}\n\n" if reason else ""
+            git("commit", "--quiet", "--allow-empty", "--no-verify", "-m",
+                message + f"Declined-Suggestion: {sid}")
+            changed = True
+    if changed:
+        subprocess.run(["notes-sync", "."])
+
+
+if __name__ == "__main__":
+    main()

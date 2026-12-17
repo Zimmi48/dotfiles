@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Git merge driver for notes: notes-merge %O %A %B %L %P
+
+Like git's own merge, line by line, except that changes which only touch each other are
+combined instead of being a conflict. Two changes to the same line stay a conflict.
+"""
+import re, subprocess, sys
+
+def edits(base, side):
+    """Changes from base to side: (first base line, line after the last, new lines)."""
+    diff = subprocess.run(
+        ["git", "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--no-color",
+         "--text", "-U0", "--inter-hunk-context=0", "--histogram", "--", base, side],
+        capture_output=True).stdout
+    lines = open(side, "rb").read().splitlines(keepends=True)
+    result = []
+    for a, n, b, m in re.findall(rb"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", diff, re.M):
+        a, n, b, m = int(a), int(n or 1), int(b), int(m or 1)
+        start = a - 1 if n else a          # an insertion comes after line a
+        result.append((start, start + n, lines[b - 1:b - 1 + m] if m else []))
+    return result
+
+def merge(base, ours, theirs):
+    """The merged lines, or None if both sides changed the same line."""
+    mine, other = edits(base, ours), edits(base, theirs)
+    for s1, e1, new1 in mine:
+        for s2, e2, new2 in other:
+            same = (s1, e1, new1) == (s2, e2, new2)
+            overlap = max(s1, s2) < min(e1, e2)
+            inside = (s1 == e1 and s2 < s1 < e2) or (s2 == e2 and s1 < s2 < e1)
+            if (overlap or inside) and not same:
+                return None
+    everything = mine + [e for e in other if e not in mine]
+    lines, out, done = open(base, "rb").read().splitlines(keepends=True), [], 0
+    for start, end, new in sorted(everything, key=lambda e: e[:2]):
+        out += lines[done:start] + new
+        done = end
+    return out + lines[done:]
+
+if __name__ == "__main__":
+    base, ours, theirs, size = sys.argv[1:5]
+    for name in base, ours, theirs:        # git's temporary copies, not the notes
+        with open(name, "rb+") as f:
+            if (text := f.read()) and not text.endswith(b"\n"):
+                f.write(b"\n")
+    result = merge(base, ours, theirs)
+    if result is None:                     # let git write its usual conflict markers
+        sys.exit(subprocess.run(["git", "merge-file", f"--marker-size={size}",
+                                 ours, base, theirs]).returncode != 0)
+    open(ours, "wb").write(b"".join(result))

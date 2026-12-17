@@ -115,6 +115,8 @@
       };
     in
     {
+      packages.${system}.notes-tools = nixpkgs.legacyPackages.${system}.callPackage ./notes { };
+      checks.${system} = self.packages.${system}.notes-tools.tests;
 
       nixosConfigurations = {
         "telecom-laptop-theo" = nixpkgs.lib.nixosSystem {

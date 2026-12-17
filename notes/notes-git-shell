@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""notes-git-shell REPO: forced command of the laptops' SSH keys (authorized_keys).
+
+Allows only `git-upload-pack` and `git-receive-pack` on REPO, the central notes
+repository; refuses any other command or repository. Use with `restrict`:
+  restrict,command="notes-git-shell /home/USER/git/notes.git" ssh-ed25519 ...
+"""
+
+import os
+import shlex
+import sys
+
+
+def main():
+    allowed = os.path.realpath(sys.argv[1])
+    try:
+        words = shlex.split(os.environ.get("SSH_ORIGINAL_COMMAND", ""))
+    except ValueError:
+        words = []
+    if len(words) == 2 and words[0] in ("git-upload-pack", "git-receive-pack"):
+        path = os.path.expanduser(words[1]) if words[1].startswith("~") else words[1]
+        path = os.path.realpath(os.path.join(os.path.expanduser("~"), path))
+        if path in (allowed, allowed.removesuffix(".git")) or path + ".git" == allowed:
+            os.execvp(words[0], [words[0], allowed])
+    sys.exit("refused: only fetching from and pushing to the notes repository")
+
+
+if __name__ == "__main__":
+    main()

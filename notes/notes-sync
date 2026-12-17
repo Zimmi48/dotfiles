@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# notes-sync REPO: commit what was saved, bring in new commits, push. Never
+# loses or forces anything. Acts only on a day branch (day/YYYY-MM-DD), so
+# that nothing happens before the repository is set up for them.
+# Exit status: 0 done or nothing to do, 2 conflict (needs Théo), 1 other.
+set -u
+cd "$1" 2>/dev/null || exit 0                       # no notes on this machine
+gitdir=$(git rev-parse --absolute-git-dir) || exit 1
+exec 9>"$gitdir/notes-sync.lock"; flock -n 9 || exit 0
+for f in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
+  [ -e "$gitdir/$f" ] && { echo "git operation in progress, skipped"; exit 0; }
+done
+branch=$(git symbolic-ref --quiet --short HEAD) || exit 0
+case $branch in day/*) ;; *) exit 0 ;; esac
+# Editors' temporary files are never committed.
+git add -A -- . ':(exclude,glob)**/*~' ':(exclude,glob)**/#*#' ':(exclude,glob)**/.#*' &&
+  { git diff --cached --quiet || git commit --quiet --no-verify -m "Auto: $(uname -n) $(date +%H:%M)"; }
+for _ in 1 2 3; do
+  git fetch --quiet --prune origin || exit 0        # offline: next time
+  # A newer day branch means the night run has squashed this one: move to it.
+  latest=$(git for-each-ref --format='%(refname:lstrip=3)' 'refs/remotes/origin/day/' | sort | tail -n 1)
+  if [ -n "$latest" ] && [[ "$latest" > "$branch" ]]; then
+    exec 9>&-
+    exec notes-day "$1"
+  fi
+  if ! git rebase --quiet '@{upstream}' >/dev/null 2>&1; then
+    git rebase --abort; echo "conflict: needs you"; exit 2
+  fi
+  [ "$(git rev-parse HEAD)" = "$(git rev-parse '@{upstream}')" ] && exit 0
+  git push --quiet origin "HEAD:refs/heads/$branch" 2>/dev/null && exit 0
+done
+exit 1

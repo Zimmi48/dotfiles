@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""notes-night [options] WORKTREE: the night's work on the notes branches.
+
+Run on the machine with the central repository, in a worktree used only for
+this (detached HEAD), whose `origin` is the central repository:
+
+1. `--sync CHECKOUT`: first commit and push what the owner saved there (notes-sync).
+2. With a `backup` remote: collect the day branches pushed there while the central
+   repository was down, merge them into `origin`, then delete them from `backup`
+   (only if they haven't moved since).
+3. Squash every day branch older than today into `main`, oldest first, one commit
+   each, with a trailer `Squashed-From: <tip>`. A day without changes makes no commit.
+   Commits pushed to a day branch after its squash are carried over to today's branch.
+4. Create `day/<today>` from `main` and push both. Push `main` to `backup` too.
+5. Rebuild `assistant/suggestions` (one commit per suggestion, trailer
+   `Suggestion-Id: <id>`) on the new `main`: drop the suggestions taken (cherry-picked:
+   the trailer is in a squashed day) or declined (trailer `Declined-Suggestion: <id>`),
+   keep the others. One that no longer applies is dropped and listed in `to_rewrite`.
+6. Delete day branches older than 14 days, once squashed.
+7. `--day CHECKOUT`: move that checkout to today's branch (notes-day).
+
+The worktree is left at `origin/day/<today>`. Prints a JSON summary. Exit status 0,
+or 2 if something needs the owner (a conflict: the summary says which branch);
+today's branch is then not created, so that nothing is squashed over a problem.
+Refs `refs/notes-night/day/*` in the central repository record the tip of each day
+branch already taken into `main` or carried over.
+"""
+
+import argparse
+import datetime
+import json
+import subprocess
+import sys
+
+KEEP_DAYS = 14
+SUGGESTIONS = "assistant/suggestions"
+
+
+def git(*args, check=True, cwd):
+    r = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=cwd,
+                       capture_output=True, text=True)
+    if check and r.returncode:
+        raise SystemExit(f"notes-night: git {args[0]} failed:\n{r.stderr.strip()}")
+    return r
+
+
+def rev(name, cwd):
+    r = git("rev-parse", "--verify", "--quiet", name + "^{commit}", check=False, cwd=cwd)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def refs(pattern, cwd):
+    out = git("for-each-ref", "--format=%(refname) %(objectname)", pattern, cwd=cwd).stdout
+    return dict(line.split() for line in out.splitlines())
+
+
+def day_branches(prefix, cwd):
+    """{date: tip} of the day branches under a ref prefix such as refs/remotes/origin/day/."""
+    return {ref[len(prefix):]: tip for ref, tip in refs(prefix, cwd).items()
+            if len(ref) - len(prefix) == 10}
+
+
+def trailers(revs, cwd):
+    """[(commit, Suggestion-Id or None, Declined-Suggestion or None, reason)] in revs."""
+    fmt = ("%H%x1f%(trailers:key=Suggestion-Id,valueonly,separator=%x20)%x1f"
+           "%(trailers:key=Declined-Suggestion,valueonly,separator=%x20)%x1f%B%x1e")
+    out = git("log", "--reverse", f"--format={fmt}", *revs, cwd=cwd).stdout
+    result = []
+    for record in out.split("\x1e"):
+        if not record.strip():
+            continue
+        commit, taken, declined, body = record.strip("\n").split("\x1f")
+        reason = "\n".join(line for line in body.splitlines()[1:]
+                           if not line.startswith(("Declined-Suggestion:", "Suggestion-Id:"))).strip()
+        result.append((commit, taken.strip() or None, declined.strip() or None, reason))
+    return result
+
+
+def run(cmd, cwd):
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+
+
+def collect_backup(wt, summary):
+    """Merge into origin the day branches that a laptop pushed to backup."""
+    if git("remote", "get-url", "backup", check=False, cwd=wt).returncode:
+        return
+    r = git("fetch", "--quiet", "--prune", "backup",
+            "+refs/heads/day/*:refs/remotes/backup/day/*", check=False, cwd=wt)
+    if r.returncode:
+        summary["backup_unreachable"] = True
+        return
+    origin = day_branches("refs/remotes/origin/day/", wt)
+    for day, tip in sorted(day_branches("refs/remotes/backup/day/", wt).items()):
+        mine = origin.get(day)
+        if mine and git("merge-base", "--is-ancestor", tip, mine, check=False, cwd=wt).returncode == 0:
+            pass  # nothing new there
+        else:
+            if mine:
+                git("checkout", "--quiet", "--detach", mine, cwd=wt)
+                if git("merge", "--quiet", "--no-edit", "-m",
+                       f"Collect day/{day} from backup", tip, check=False, cwd=wt).returncode:
+                    git("merge", "--abort", check=False, cwd=wt)
+                    summary["conflicts"].append(f"backup day/{day}")
+                    continue
+                new = rev("HEAD", wt)
+            else:
+                new = tip
+            git("push", "--quiet", "origin", f"{new}:refs/heads/day/{day}", cwd=wt)
+            summary["collected"].append(day)
+        # Gone from backup, unless a laptop pushed again meanwhile.
+        git("push", "--quiet", f"--force-with-lease=refs/heads/day/{day}:{tip}", "backup",
+            f":refs/heads/day/{day}", check=False, cwd=wt)
+    git("fetch", "--quiet", "--prune", "origin", cwd=wt)
+
+
+def squash(wt, today, summary):
+    """Squash the day branches older than today into main, oldest first, stopping at a
+    conflict. Returns (main's new tip, whether all were squashed)."""
+    main = rev("refs/remotes/origin/main", wt)
+    done = day_branches("refs/notes-night/day/", wt)
+    for day, tip in sorted(day_branches("refs/remotes/origin/day/", wt).items()):
+        if day >= today or day in done:
+            continue
+        git("checkout", "--quiet", "--detach", main, cwd=wt)
+        r = git("merge", "--squash", "--quiet", tip, check=False, cwd=wt)
+        if r.returncode:
+            git("reset", "--quiet", "--hard", main, cwd=wt)
+            summary["conflicts"].append(f"day/{day}")
+            return main, False
+        for commit, taken, declined, reason in trailers([tip, f"^{main}"], wt):
+            if taken:
+                summary["suggestions"]["taken"].append({"id": taken, "commit": commit})
+            if declined:
+                summary["suggestions"]["declined"].append({"id": declined, "reason": reason})
+        if git("diff", "--cached", "--quiet", check=False, cwd=wt).returncode:
+            git("commit", "--quiet", "--no-verify", "-m",
+                f"Notes of {day}\n\nSquashed-From: {tip}", cwd=wt)
+            main = rev("HEAD", wt)
+            summary["squashed"].append(day)
+        else:
+            git("reset", "--quiet", "--hard", main, cwd=wt)
+            summary["empty"].append(day)
+        done[day] = tip
+        git("update-ref", f"refs/notes-night/day/{day}", tip, cwd=wt)
+    return main, True
+
+
+def rebuild_suggestions(wt, main_tip, summary):
+    """Put the open suggestions back on main, one commit each."""
+    old = rev(f"refs/remotes/origin/{SUGGESTIONS}", wt)
+    if not old:
+        return
+    s = summary["suggestions"]
+    closed = {e["id"] for e in s["taken"]} | {e["id"] for e in s["declined"]}
+    if not closed and git("merge-base", "--is-ancestor", main_tip, old, check=False,
+                          cwd=wt).returncode == 0:
+        return  # already on main, nothing to drop
+    git("checkout", "--quiet", "--detach", main_tip, cwd=wt)
+    for commit, sid, _, _ in trailers([old, f"^{main_tip}", "--no-merges"], wt):
+        if sid in closed:
+            continue
+        r = git("cherry-pick", "--allow-empty", commit, check=False, cwd=wt)
+        if r.returncode or not git("diff", "--quiet", "HEAD^", "HEAD", check=False, cwd=wt).returncode:
+            git("cherry-pick", "--abort", check=False, cwd=wt)
+            git("reset", "--quiet", "--hard", check=False, cwd=wt)
+            if r.returncode == 0:
+                git("reset", "--quiet", "--hard", "HEAD^", cwd=wt)
+            s["to_rewrite"].append(sid or commit)
+            continue
+        s["open"].append(sid or commit)
+    new = rev("HEAD", wt)
+    if new != old:
+        git("push", "--quiet", f"--force-with-lease=refs/heads/{SUGGESTIONS}:{old}", "origin",
+            f"{new}:refs/heads/{SUGGESTIONS}", cwd=wt)
+
+
+def carry_late(wt, today, today_tip, summary):
+    """Commits pushed to an old day branch after it was taken: move them to today's."""
+    done = day_branches("refs/notes-night/day/", wt)
+    for day, tip in sorted(day_branches("refs/remotes/origin/day/", wt).items()):
+        if day >= today or day not in done or done[day] == tip:
+            continue
+        if git("merge-base", "--is-ancestor", done[day], tip, check=False, cwd=wt).returncode:
+            summary["conflicts"].append(f"day/{day} was rewritten")
+            continue
+        git("checkout", "--quiet", "--detach", tip, cwd=wt)
+        if git("rebase", "--quiet", "--onto", today_tip, done[day], check=False, cwd=wt).returncode:
+            git("rebase", "--abort", check=False, cwd=wt)
+            summary["conflicts"].append(f"late commits of day/{day}")
+            continue
+        today_tip = rev("HEAD", wt)
+        git("update-ref", f"refs/notes-night/day/{day}", tip, cwd=wt)
+        summary["carried_over"].append(day)
+    return today_tip
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("worktree")
+    p.add_argument("--today", default=datetime.date.today().isoformat())
+    p.add_argument("--sync", metavar="CHECKOUT")
+    p.add_argument("--day", metavar="CHECKOUT")
+    a = p.parse_args()
+    wt, today = a.worktree, a.today
+    summary = {"today": today, "squashed": [], "empty": [], "collected": [], "carried_over": [],
+               "deleted": [], "conflicts": [],
+               "suggestions": {"taken": [], "declined": [], "open": [], "to_rewrite": []}}
+    if a.sync:
+        r = run(["notes-sync", a.sync], cwd=wt)
+        summary["sync"] = r.returncode
+    if git("status", "--porcelain", cwd=wt).stdout.strip():
+        raise SystemExit("notes-night: the worktree has uncommitted changes")
+    git("fetch", "--quiet", "--prune", "origin", "+refs/notes-night/*:refs/notes-night/*", cwd=wt)
+    git("fetch", "--quiet", "--prune", "origin", cwd=wt)
+    collect_backup(wt, summary)
+    old_main = rev("refs/remotes/origin/main", wt)
+    if summary["conflicts"]:  # what backup holds isn't all in origin: don't squash over it
+        main_tip, complete = old_main, False
+    else:
+        main_tip, complete = squash(wt, today, summary)
+    if main_tip != old_main:
+        git("push", "--quiet", "origin", f"{main_tip}:refs/heads/main", cwd=wt)
+    git("push", "--quiet", "--prune", "origin", "refs/notes-night/*:refs/notes-night/*", cwd=wt)
+    if complete:
+        rebuild_suggestions(wt, main_tip, summary)
+    branches = day_branches("refs/remotes/origin/day/", wt)
+    if complete and today not in branches:
+        git("push", "--quiet", "origin", f"{main_tip}:refs/heads/day/{today}", cwd=wt)
+        summary["created"] = today
+    git("fetch", "--quiet", "--prune", "origin", cwd=wt)
+    today_tip = rev(f"refs/remotes/origin/day/{today}", wt)
+    if today_tip:
+        new_tip = carry_late(wt, today, today_tip, summary)
+        if new_tip != today_tip:
+            git("push", "--quiet", "origin", f"{new_tip}:refs/heads/day/{today}", cwd=wt)
+            git("push", "--quiet", "origin", "refs/notes-night/*:refs/notes-night/*", cwd=wt)
+            today_tip = new_tip
+    if git("remote", "get-url", "backup", check=False, cwd=wt).returncode == 0:
+        r = git("push", "--quiet", "backup", f"{main_tip}:refs/heads/main", check=False, cwd=wt)
+        summary["backup_pushed"] = r.returncode == 0
+    # Old branches, once taken into main and not moved since.
+    limit = (datetime.date.fromisoformat(today) - datetime.timedelta(days=KEEP_DAYS)).isoformat()
+    done = day_branches("refs/notes-night/day/", wt)
+    for day, tip in sorted(day_branches("refs/remotes/origin/day/", wt).items()):
+        if day < limit and done.get(day) == tip:
+            git("push", "--quiet", f"--force-with-lease=refs/heads/day/{day}:{tip}", "origin",
+                f":refs/heads/day/{day}", f":refs/notes-night/day/{day}", check=False, cwd=wt)
+            git("update-ref", "-d", f"refs/notes-night/day/{day}", cwd=wt)
+            summary["deleted"].append(day)
+    git("fetch", "--quiet", "--prune", "origin", cwd=wt)
+    if today_tip:
+        git("checkout", "--quiet", "--detach", f"refs/remotes/origin/day/{today}", cwd=wt)
+    if a.day:
+        r = run(["notes-day", a.day], cwd=wt)
+        summary["day"] = r.returncode
+        if r.returncode:
+            summary["day_error"] = (r.stderr or r.stdout).strip()[-500:]
+        if r.returncode:
+            summary["conflicts"].append("notes-day on the checkout")
+    print(json.dumps(summary))
+    sys.exit(2 if summary["conflicts"] else 0)
+
+
+if __name__ == "__main__":
+    main()

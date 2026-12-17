@@ -16,6 +16,10 @@
   ...
 }:
 
+let
+  notes-tools = pkgs.callPackage ./notes { };
+  notesDir = "${config.home.homeDirectory}/git/notes";
+in
 {
   imports = extraImports;
 
@@ -439,6 +443,19 @@
     };
   };
 
+  # Commits and pushes the notes a few seconds after each save, and pulls every
+  # minute (notes-sync, in notes/). Does nothing until the notes are on a day
+  # branch (day/YYYY-MM-DD), nor on a machine without them.
+  systemd.user.services.notes-sync = {
+    Unit.Description = "Commit, pull and push the notes";
+    Service = {
+      ExecStart = "${notes-tools}/bin/notes-watch ${notesDir}";
+      Restart = "always";
+      RestartSec = 60;
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
+
   xsession = {
     enable = true;
     initExtra = ''
@@ -476,9 +493,18 @@
       exec = "${pkgs.coqPackages_8_20.coqide}/bin/coqide -coqtop ${pkgs.coq_8_20}/bin/coqidetop.opt";
     };
     # Desktop entry for launching VS Code with Foam notes
+    # First moves the notes to today's branch (notes-day): only a conflict
+    # needs attention, shown as a notification, and VSCodium opens anyway.
     foam = {
       name = "Foam";
-      exec = "${config.programs.vscodium.package}/bin/codium ${config.home.homeDirectory}/git/notes";
+      exec = toString (
+        pkgs.writeShellScript "foam" ''
+          ${notes-tools}/bin/notes-day ${notesDir} >/dev/null 2>"$XDG_RUNTIME_DIR/notes-day.err" ||
+            ${pkgs.libnotify}/bin/notify-send --urgency=critical "Notes: not on today's branch" \
+              "$(cat "$XDG_RUNTIME_DIR/notes-day.err")"
+          exec ${config.programs.vscodium.package}/bin/codium ${notesDir}
+        ''
+      );
     };
   };
 
@@ -585,6 +611,7 @@
       (with pkgs; [
 
         # Utilities
+        notes-tools # Defined above, not from pkgs
         pass
         scrot
         pdfpc

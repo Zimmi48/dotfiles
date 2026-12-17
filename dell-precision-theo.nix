@@ -846,4 +846,13 @@ in
       sha256 = "0k0pcbkzviripcmh93wfz8m12060c884cmpbh1gssyqs1f3pz63s";
     })
   ];
+  # The laptops' passphrase-less keys for the notes (notes/laptop-keys.nix):
+  # they may only fetch from and push to the central notes repository.
+  users.users.theo.openssh.authorizedKeys.keys =
+    let
+      notes-tools = pkgs.callPackage ./notes { };
+    in
+    map (
+      key: ''restrict,command="${notes-tools}/bin/notes-git-shell /home/theo/git/notes.git" ${key}''
+    ) (import ./notes/laptop-keys.nix);
 }

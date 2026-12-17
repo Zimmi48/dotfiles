@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""notes-day REPO: move a notes checkout to the latest day branch.
+
+The night run squashes each day branch into `main` and creates a new one,
+`day/YYYY-MM-DD`. This moves the checkout there. Commits that came too late for
+the squash (made here, not yet pushed) are carried over onto the new branch,
+and uncommitted changes are kept. It never loses work: on a conflict it stops
+and says what to do; run it again once the conflict is solved.
+
+It also sets up the repository for the notes tools (idempotent): pull with
+rebase, and the `notes-merge` driver for Markdown files.
+"""
+
+import subprocess
+import sys
+from pathlib import Path
+
+
+def git(*args, check=True, repo="."):
+    r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+    if check and r.returncode:
+        raise SystemExit(f"notes-day: git {args[0]} failed:\n{r.stderr.strip()}")
+    return r
+
+
+def setup(repo):
+    """Repository settings for the notes tools (shared by all its worktrees)."""
+    for key, value in (("pull.ff", "true"), ("pull.rebase", "true"),
+                       ("rebase.autoStash", "true"),
+                       ("merge.notes.name", "notes: combine changes that only touch"),
+                       ("merge.notes.driver", "notes-merge %O %A %B %L %P")):
+        git("config", key, value, repo=repo)
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir",
+                      repo=repo).stdout.strip())
+    attributes = common / "info" / "attributes"
+    attributes.parent.mkdir(parents=True, exist_ok=True)
+    lines = attributes.read_text().splitlines() if attributes.exists() else []
+    if "*.md merge=notes" not in lines:
+        attributes.write_text("\n".join(lines + ["*.md merge=notes"]) + "\n")
+
+
+def latest_day_branch(repo):
+    names = git("for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin/day/",
+                repo=repo).stdout.split()
+    return max(names, default=None)
+
+
+def in_progress(repo):
+    gitdir = Path(git("rev-parse", "--absolute-git-dir", repo=repo).stdout.strip())
+    return [f for f in ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD")
+            if (gitdir / f).exists()]
+
+
+def main():
+    repo = sys.argv[1] if len(sys.argv) > 1 else "."
+    if busy := in_progress(repo):
+        raise SystemExit(
+            "notes-day: a git operation is in progress in the notes "
+            f"({', '.join(busy)}). Finish it (for a rebase: solve the conflicts, then "
+            "`git rebase --continue`), then run notes-day again.")
+    setup(repo)
+    git("fetch", "--quiet", "--prune", "origin", repo=repo)
+    latest = latest_day_branch(repo)
+    if latest is None:
+        return  # not set up for day branches yet
+    target = latest
+    current = git("symbolic-ref", "--quiet", "--short", "HEAD", check=False, repo=repo).stdout.strip()
+    if current == target:
+        return
+    # Where this checkout's commits start: what the server already has of its branch.
+    # Anything after it was made here and not pushed: it must come along.
+    base = None
+    if current and git("rev-parse", "--verify", "--quiet", f"origin/{current}",
+                       check=False, repo=repo).returncode == 0:
+        base = git("merge-base", "HEAD", f"origin/{current}", repo=repo).stdout.strip()
+    else:
+        # The branch is gone from the server (old, or never pushed): its squash on main
+        # names the tip it took (`Squashed-From`); the latest of those in this history
+        # is where the late commits start.
+        tips = git("log", "--format=%(trailers:key=Squashed-From,valueonly)", "origin/main",
+                   check=False, repo=repo).stdout.split()
+        for tip in tips:
+            if git("merge-base", "--is-ancestor", tip, "HEAD", check=False,
+                   repo=repo).returncode == 0:
+                base = tip
+                break
+        if base is None and git("rev-parse", "--verify", "--quiet", "origin/main",
+                                check=False, repo=repo).returncode == 0:
+            base = git("merge-base", "HEAD", "origin/main", repo=repo).stdout.strip()
+    stashed = False
+    if git("status", "--porcelain", repo=repo).stdout.strip():
+        git("stash", "push", "--include-untracked", "--quiet",
+            "-m", "notes-day: uncommitted changes", repo=repo)
+        stashed = True
+    head = git("rev-parse", "HEAD", repo=repo).stdout.strip()
+    git("checkout", "--quiet", "-B", target, head, repo=repo)
+    git("branch", "--quiet", f"--set-upstream-to=origin/{target}", repo=repo)
+    late = git("rev-list", "--count", f"{base}..HEAD", repo=repo).stdout.strip() if base else "0"
+    if late != "0":
+        r = git("-c", "core.hooksPath=/dev/null", "rebase", "--quiet", "--onto",
+                f"origin/{target}", base, check=False, repo=repo)
+        if r.returncode:
+            raise SystemExit(
+                f"notes-day: {late} commit(s) made before moving to {target} conflict with "
+                "what changed since. Nothing is lost. Solve the conflicts, run `git rebase "
+                "--continue`, then notes-day again."
+                + (" Your uncommitted changes are in `git stash list`: `git stash pop` "
+                   "once done." if stashed else ""))
+    else:
+        git("reset", "--quiet", "--hard", f"origin/{target}", repo=repo)
+    if stashed:
+        r = git("stash", "pop", "--quiet", check=False, repo=repo)
+        if r.returncode:
+            raise SystemExit(
+                "notes-day: moved to the new day branch, but your uncommitted changes "
+                "conflict with it. They are still in `git stash list`: solve the conflicts "
+                "in the files, then `git stash drop`.")
+    print(f"notes-day: now on {target}" + (f", with {late} late commit(s)" if late != "0" else ""))
+
+
+if __name__ == "__main__":
+    main()
