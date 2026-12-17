@@ -19,13 +19,24 @@ let
   codeDir = "${home}/git/assistant";
   notesDir = "${home}/git/notes";
   # The central notes repository (bare), which the laptops push to, and the
-  # worktree of ~/git/notes where the assistant writes (detached HEAD).
+  # worktree of ~/git/notes where notes-night squashes (detached HEAD).
   notesBare = "${home}/git/notes.git";
   notesWorktree = "${home}/git/notes-assistant";
-  # The assistant's own clone of the central repository, where it writes
-  # approved additions (day branches) and suggestions (assistant/suggestions).
-  # Created by hand: git clone ~/git/notes.git ~/git/notes-assistant-writes
-  notesClone = "${home}/git/notes-assistant-writes";
+  # The assistant's own clone of the central repository, in its state
+  # directory, where it writes approved additions (day branches) and
+  # suggestions (assistant/suggestions). Its units make it if it is missing.
+  notesClone = "/var/lib/assistant/notes";
+  makeNotesClone = pkgs.writeShellScript "make-notes-clone" ''
+    if [ -d ${notesBare} ] && [ ! -e ${notesClone} ]; then
+      exec 9> /var/lib/assistant/notes-writer.lock
+      ${pkgs.util-linux}/bin/flock 9
+      if [ ! -e ${notesClone} ]; then
+        rm -rf ${notesClone}.new
+        ${pkgs.git}/bin/git clone --quiet ${notesBare} ${notesClone}.new
+        mv ${notesClone}.new ${notesClone}
+      fi
+    fi
+  '';
   notes-tools = pkgs.callPackage ./notes { };
   # A push to the central repository only writes objects and refs: what git
   # runs or reads as settings there (hooks, among them the update hook that
@@ -122,12 +133,10 @@ let
       StateDirectory = "assistant";
       StateDirectoryMode = "0700";
       # The notes: read at today's branch in the central repository, written
-      # through the assistant's clone, which pushes there ("-": they may not
+      # through the assistant's clone, which pushes there ("-": it may not
       # exist yet).
-      BindPaths = [
-        "-${notesBare}"
-        "-${notesClone}"
-      ];
+      BindPaths = [ "-${notesBare}" ];
+      ExecStartPre = [ makeNotesClone ];
       BindReadOnlyPaths = confinement.BindReadOnlyPaths ++ notesBareGuards;
       # Mail, models and the tailnet only: no other address family.
       RestrictAddressFamilies = [
