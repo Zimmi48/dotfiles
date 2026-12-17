@@ -116,7 +116,11 @@
     in
     {
       packages.${system}.notes-tools = nixpkgs.legacyPackages.${system}.callPackage ./notes { };
-      checks.${system} = self.packages.${system}.notes-tools.tests;
+      checks.${system} = self.packages.${system}.notes-tools.tests // {
+        assistant-mail-block = import ./assistant-mail-block-test.nix {
+          pkgs = nixpkgs.legacyPackages.${system};
+        };
+      };
 
       nixosConfigurations = {
         "telecom-laptop-theo" = nixpkgs.lib.nixosSystem {

@@ -22,6 +22,10 @@ let
   # worktree of ~/git/notes where the assistant writes (detached HEAD).
   notesBare = "${home}/git/notes.git";
   notesWorktree = "${home}/git/notes-assistant";
+  # The assistant's own clone of the central repository, where it writes
+  # approved additions (day branches) and suggestions (assistant/suggestions).
+  # Created by hand: git clone ~/git/notes.git ~/git/notes-assistant-writes
+  notesClone = "${home}/git/notes-assistant-writes";
   notes-tools = pkgs.callPackage ./notes { };
   # GitHub's host key (https://api.github.com/meta): with its home hidden,
   # ssh doesn't see the user's known_hosts.
@@ -94,6 +98,8 @@ let
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
     environment.ASSISTANT_CONFIG = "%d/config.toml";
+    # The notes reader and writers run git.
+    path = [ pkgs.git ];
     serviceConfig = confinement // {
       ExecStart = lib.escapeShellArgs [
         "${assistantPython}/bin/python3"
@@ -106,6 +112,13 @@ let
       LoadCredential = "config.toml:/persist/etc/assistant/config.toml";
       StateDirectory = "assistant";
       StateDirectoryMode = "0700";
+      # The notes: read at today's branch in the central repository, written
+      # through the assistant's clone, which pushes there ("-": they may not
+      # exist yet).
+      BindPaths = [
+        "-${notesBare}"
+        "-${notesClone}"
+      ];
       # Mail, models and the tailnet only: no other address family.
       RestrictAddressFamilies = [
         "AF_INET"
@@ -117,6 +130,17 @@ let
   };
 in
 {
+  # Nothing these units run can send an email (ports 25, 465 and 587).
+  imports = [
+    (import ./assistant-mail-block.nix [
+      "assistant-dashboard"
+      "assistant-night"
+      "notes-night"
+      "notes-mail-search"
+      "weekly-review"
+    ])
+  ];
+
   # The dashboard, on the tailnet only, which also runs what is approved.
   systemd.services.assistant-dashboard = lib.recursiveUpdate (assistantService "dashboard") {
     description = "Assistant: dashboard and executor";
