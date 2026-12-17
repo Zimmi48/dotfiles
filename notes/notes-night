@@ -2,7 +2,9 @@
 """notes-night [options] WORKTREE: the night's work on the notes branches.
 
 Run on the machine with the central repository, in a worktree used only for
-this (detached HEAD), whose `origin` is the central repository:
+this (detached HEAD), whose `origin` is the central repository, from Monday to
+Friday: day branches and daily notes go together, so on a Saturday or Sunday it
+does nothing, and weekend notes stay on Friday's branch until Monday.
 
 1. `--sync CHECKOUT`: first commit and push what the owner saved there (notes-sync).
 2. With a `backup` remote: collect the day branches pushed there while the central
@@ -17,7 +19,10 @@ this (detached HEAD), whose `origin` is the central repository:
    the trailer is in a squashed day) or declined (trailer `Declined-Suggestion: <id>`),
    keep the others. One that no longer applies is dropped and listed in `to_rewrite`.
 6. Delete day branches older than 14 days, once squashed.
-7. `--day CHECKOUT`: move that checkout to today's branch (notes-day).
+7. `--daily-note`: create today's note on today's branch
+   with `foam daily --create` (the notes' own template, not filled in), and write
+   `[[YYYY-MM-DD]]` after the previous note's empty `Note suivante :` line.
+8. `--day CHECKOUT`: move that checkout to today's branch (notes-day).
 
 The worktree is left at `origin/day/<today>`. Prints a JSON summary. Exit status 0,
 or 2 if something needs the owner (a conflict: the summary says which branch);
@@ -29,16 +34,22 @@ branch already taken into `main` or carried over.
 import argparse
 import datetime
 import json
+import os
+import re
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 KEEP_DAYS = 14
 SUGGESTIONS = "assistant/suggestions"
+NOTE = re.compile(r"daily/\d{4}/\d{2}/\d{4}-\d{2}-\d{2}\.md")
 
 
-def git(*args, check=True, cwd):
+def git(*args, check=True, cwd, env=None):
     r = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=cwd,
-                       capture_output=True, text=True)
+                       capture_output=True, text=True,
+                       env={**os.environ, **env} if env else None)
     if check and r.returncode:
         raise SystemExit(f"notes-night: git {args[0]} failed:\n{r.stderr.strip()}")
     return r
@@ -133,8 +144,12 @@ def squash(wt, today, summary):
             if declined:
                 summary["suggestions"]["declined"].append({"id": declined, "reason": reason})
         if git("diff", "--cached", "--quiet", check=False, cwd=wt).returncode:
+            # Dated like the day's last commit, not the night: the weekly review
+            # and the search go by commit dates.
+            date = git("log", "-1", "--format=%cI", tip, cwd=wt).stdout.strip()
             git("commit", "--quiet", "--no-verify", "-m",
-                f"Notes of {day}\n\nSquashed-From: {tip}", cwd=wt)
+                f"Notes of {day}\n\nSquashed-From: {tip}", cwd=wt,
+                env={"GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date})
             main = rev("HEAD", wt)
             summary["squashed"].append(day)
         else:
@@ -174,6 +189,57 @@ def rebuild_suggestions(wt, main_tip, summary):
             f"{new}:refs/heads/{SUGGESTIONS}", cwd=wt)
 
 
+def daily_path(day):
+    return f"daily/{day[:4]}/{day[5:7]}/{day}.md"
+
+
+def daily_note(wt, today, summary):
+    """Today's daily note, from the Foam template, unfilled, with the link from the
+    previous note. If it exists, the owner made it first, with the link (he always adds
+    it): nothing is done. Returns the new tip of today's branch."""
+    note = daily_path(today)
+    for _ in range(3):
+        tip = rev(f"refs/remotes/origin/day/{today}", wt)
+        git("checkout", "--quiet", "--detach", tip, cwd=wt)
+        if not (Path(wt) / note).exists():
+            with tempfile.TemporaryDirectory() as config:
+                r = subprocess.run(["foam", "daily", "--workspace", ".", "--date", today,
+                                    "--create"], cwd=wt, capture_output=True, text=True,
+                                   env={**os.environ, "FOAM_TELEMETRY": "0",
+                                        "FOAM_CONFIG_HOME": config})
+            if r.returncode or not (Path(wt) / note).exists():
+                git("reset", "--quiet", "--hard", tip, cwd=wt)
+                git("clean", "--quiet", "-fd", cwd=wt)
+                summary["daily_note"] = "failed: " + (r.stderr or r.stdout).strip()[-300:]
+                return tip
+            summary["daily_note"] = "created"
+        else:  # the owner made it, with its link: nothing to do
+            summary["daily_note"] = "existed"
+            return tip
+        # The previous note: the latest one before today.
+        names = git("ls-files", "-z", "--", "daily/", cwd=wt).stdout.split("\0")
+        earlier = sorted(n for n in names if NOTE.fullmatch(n) and n < note)
+        if earlier:
+            path = Path(wt) / earlier[-1]
+            text = path.read_text(encoding="utf-8")
+            new = re.sub(r"^(Note suivante :)[ \t]*$", rf"\1 [[{today}]]", text, count=1,
+                         flags=re.M)
+            if new != text:
+                path.write_text(new, encoding="utf-8")
+        git("add", "--", "daily/", cwd=wt)
+        if not git("diff", "--cached", "--quiet", check=False, cwd=wt).returncode:
+            return tip
+        git("commit", "--quiet", "--no-verify", "-m", f"Daily note of {today}", cwd=wt)
+        new_tip = rev("HEAD", wt)
+        if git("push", "--quiet", "origin", f"{new_tip}:refs/heads/day/{today}",
+               check=False, cwd=wt).returncode == 0:
+            return new_tip
+        git("fetch", "--quiet", "origin", cwd=wt)   # the owner pushed meanwhile: again
+        summary.pop("daily_note", None)
+    summary["conflicts"].append("daily note: could not push")
+    return rev(f"refs/remotes/origin/day/{today}", wt)
+
+
 def carry_late(wt, today, today_tip, summary):
     """Commits pushed to an old day branch after it was taken: move them to today's."""
     done = day_branches("refs/notes-night/day/", wt)
@@ -200,11 +266,18 @@ def main():
     p.add_argument("--today", default=datetime.date.today().isoformat())
     p.add_argument("--sync", metavar="CHECKOUT")
     p.add_argument("--day", metavar="CHECKOUT")
+    p.add_argument("--daily-note", action="store_true",
+                   help="create today's note from the Foam template")
     a = p.parse_args()
     wt, today = a.worktree, a.today
     summary = {"today": today, "squashed": [], "empty": [], "collected": [], "carried_over": [],
                "deleted": [], "conflicts": [],
                "suggestions": {"taken": [], "declined": [], "open": [], "to_rewrite": []}}
+    if datetime.date.fromisoformat(today).weekday() >= 5:
+        # Day branches and daily notes go together: none at weekends. Weekend notes
+        # stay on Friday's branch, squashed on Monday.
+        print(json.dumps({"today": today, "weekend": True}))
+        return
     if a.sync:
         r = run(["notes-sync", a.sync], cwd=wt)
         summary["sync"] = r.returncode
@@ -235,6 +308,8 @@ def main():
             git("push", "--quiet", "origin", f"{new_tip}:refs/heads/day/{today}", cwd=wt)
             git("push", "--quiet", "origin", "refs/notes-night/*:refs/notes-night/*", cwd=wt)
             today_tip = new_tip
+        if a.daily_note:
+            today_tip = daily_note(wt, today, summary)
     if git("remote", "get-url", "backup", check=False, cwd=wt).returncode == 0:
         r = git("push", "--quiet", "backup", f"{main_tip}:refs/heads/main", check=False, cwd=wt)
         summary["backup_pushed"] = r.returncode == 0
@@ -255,8 +330,9 @@ def main():
         summary["day"] = r.returncode
         if r.returncode:
             summary["day_error"] = (r.stderr or r.stdout).strip()[-500:]
-        if r.returncode:
             summary["conflicts"].append("notes-day on the checkout")
+        else:  # already on today's branch: bring in what was added to it (the note)
+            run(["notes-sync", a.day], cwd=wt)
     print(json.dumps(summary))
     sys.exit(2 if summary["conflicts"] else 0)
 

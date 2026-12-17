@@ -15,7 +15,27 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 YEARLY = "Plan d'année 2026.md"
-D1, D2, D3, D4 = "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17"
+D1, D2, D3, D4 = "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17"  # Monday...
+DAILY_TEMPLATE = """\
+---
+foam_template:
+  description: Daily Note
+  filepath: '/daily/$FOAM_DATE_YEAR/$FOAM_DATE_MONTH/$FOAM_DATE_YEAR-$FOAM_DATE_MONTH-$FOAM_DATE_DATE.md'
+---
+Note précédente : [[$FOAM_PREVIOUS_DAILY_NOTE]]
+Note suivante :
+
+# ${FOAM_DATE_DAY_NAME/(.*)/${1:/capitalize}/} ${FOAM_DATE_DATE/^(?:(01)|0?(\\d+))$/${1:+1er}$2/} $FOAM_DATE_MONTH_NAME $FOAM_DATE_YEAR
+
+
+
+## Objectifs
+
+
+
+## Journal d'activité
+
+"""
 
 
 @pytest.fixture(autouse=True)
@@ -52,6 +72,13 @@ class Notes:
         git(root, "clone", "--quiet", str(self.bare), str(seed))
         (seed / YEARLY).write_text("# Plan\n\n## Semaine\n\n- [ ] one\n- [ ] two\n- [ ] three\n")
         (seed / "topic.md").write_text("line 1\nline 2\nline 3\nline 4\n")
+        (seed / ".foam" / "templates").mkdir(parents=True)
+        (seed / ".foam" / "templates" / "daily-note.md").write_text(DAILY_TEMPLATE)
+        (seed / ".vscode").mkdir()
+        (seed / ".vscode" / "settings.json").write_text('{\n  "foam.dateLocale": "fr"\n}\n')
+        friday = seed / "daily" / "2026" / "12" / "2026-12-11.md"
+        friday.parent.mkdir(parents=True)
+        friday.write_text("Note précédente : \nNote suivante : \n\n# Vendredi 11 décembre 2026\n")
         git(seed, "add", "-A")
         git(seed, "commit", "--quiet", "-m", "Start")
         git(seed, "push", "--quiet", "origin", "HEAD:main")
@@ -169,6 +196,17 @@ def test_offline_commits_locally_then_catches_up(notes):
     assert "offline" in git(notes.bare, "show", f"day/{D1}:topic.md")
 
 
+def test_squash_is_dated_like_the_days_last_commit(notes):
+    append(notes.a, "topic.md", "monday a\n")
+    git(notes.a, "add", "-A")
+    subprocess.run(["git", "-C", str(notes.a), "commit", "--quiet", "-m", "late evening"],
+                   env={**os.environ, "GIT_COMMITTER_DATE": f"{D1}T22:30:00+01:00"}, check=True)
+    notes.sync(notes.a)
+    notes.night(D2)
+    assert git(notes.bare, "log", "-1", "--format=%cI %aI", "main") == \
+        f"{D1}T22:30:00+01:00 {D1}T22:30:00+01:00"
+
+
 def test_night_squashes_and_late_work_follows(notes):
     append(notes.a, "topic.md", "monday a\n")
     notes.sync(notes.a)
@@ -224,17 +262,27 @@ def test_several_days_off(notes):
     assert "before leaving" in git(notes.bare, "show", f"day/{D4}:topic.md")
 
 
-def test_weekend_makes_one_commit(notes):
-    sat, mon = "2026-12-19", "2026-12-21"
-    notes.night(sat)
+def test_weekend_stays_on_fridays_branch(notes):
+    fri, sat, sun, mon = "2026-12-18", "2026-12-19", "2026-12-20", "2026-12-21"
+    notes.night(fri)
     notes.sync(notes.a)
-    append(notes.a, "topic.md", "saturday\n")
+    append(notes.a, "topic.md", "friday\n")
     notes.sync(notes.a)
-    append(notes.a, "topic.md", "sunday\n")
-    notes.sync(notes.a)
+    branches = git(notes.bare, "branch", "--list")
+    main = git(notes.bare, "rev-parse", "main")
+    for day in (sat, sun):
+        fri_tip = git(notes.bare, "rev-parse", f"day/{fri}")
+        code, summary = notes.night(day, "--daily-note")
+        assert code == 0 and summary == {"today": day, "weekend": True}
+        # No branch, no note, no squash.
+        assert git(notes.bare, "branch", "--list") == branches
+        assert git(notes.bare, "rev-parse", "main", f"day/{fri}") == f"{main}\n{fri_tip}"
+        append(notes.a, "topic.md", f"{day}\n")
+        assert notes.sync(notes.a).returncode == 0
+        assert branch(notes.a) == f"day/{fri}"
     code, summary = notes.night(mon)
-    assert summary["squashed"] == [sat]
-    assert "saturday\nsunday" in git(notes.bare, "show", "main:topic.md")
+    assert summary["squashed"] == [fri]
+    assert f"friday\n{sat}\n{sun}" in git(notes.bare, "show", "main:topic.md")
 
 
 def test_rerun_on_the_same_day_changes_nothing(notes):
@@ -403,3 +451,60 @@ def test_a_suggestion_that_no_longer_applies_is_to_rewrite(notes):
     assert summary["suggestions"]["open"] == []
     assert git(notes.bare, "rev-parse", "assistant/suggestions") == \
         git(notes.bare, "rev-parse", "main")
+
+
+def daily(day):
+    return f"daily/{day[:4]}/{day[5:7]}/{day}.md"
+
+
+def test_weekday_night_creates_the_daily_note(notes):
+    # Monday after a weekend: the previous note is Friday's.
+    code, summary = notes.night(D1, "--daily-note")
+    assert code == 0 and summary["daily_note"] == "created", summary
+    note = git(notes.bare, "show", f"day/{D1}:{daily(D1)}")
+    assert note.startswith("Note précédente : [[2026-12-11]]\nNote suivante :")
+    assert "\n# Lundi 14 décembre 2026\n" in note
+    assert "## Objectifs" in note and "## Journal d'activité" in note
+    assert "foam_template" not in note
+    friday = git(notes.bare, "show", f"day/{D1}:{daily('2026-12-11')}")
+    assert friday.splitlines()[1] == f"Note suivante : [[{D1}]]"
+    assert git(notes.bare, "log", "-1", "--format=%s", f"day/{D1}") == f"Daily note of {D1}"
+    assert (notes.dell / daily(D1)).exists()  # the checkout was moved there
+    # The next day links back; a rerun changes nothing.
+    notes.night(D2, "--daily-note")
+    assert git(notes.bare, "show", f"day/{D2}:{daily(D1)}").splitlines()[1] == \
+        f"Note suivante : [[{D2}]]"
+    before = git(notes.bare, "rev-parse", f"day/{D2}")
+    code, summary = notes.night(D2, "--daily-note")
+    assert summary["daily_note"] == "existed"
+    assert git(notes.bare, "rev-parse", f"day/{D2}") == before
+
+
+def test_new_year_daily_note(notes):
+    notes.night("2027-01-01", "--daily-note")
+    note = git(notes.bare, "show", f"day/2027-01-01:{daily('2027-01-01')}")
+    assert "\n# Vendredi 1er janvier 2027\n" in note
+    assert note.startswith("Note précédente : [[2026-12-11]]")
+
+
+def test_a_note_made_first_by_the_owner_is_left_alone(notes):
+    # He adds the link from the previous note himself (here, left out to see that the
+    # night run doesn't touch anything).
+    (notes.a / "daily" / "2026" / "12" / f"{D1}.md").write_text(
+        "Note précédente : [[2026-12-11]]\nNote suivante : \n\n# Mine\n")
+    notes.sync(notes.a)
+    before = git(notes.bare, "rev-parse", f"day/{D1}")
+    code, summary = notes.night(D1, "--daily-note")
+    assert summary["daily_note"] == "existed"
+    assert git(notes.bare, "rev-parse", f"day/{D1}") == before
+
+
+def test_a_note_made_the_day_before_still_gets_its_branch(notes):
+    notes.night(D1, "--daily-note")
+    notes.day(notes.a)
+    mine = "Note précédente : [[2026-12-14]]\nNote suivante : \n\n# Started early\n"
+    (notes.a / daily(D2)).write_text(mine)
+    notes.sync(notes.a)
+    code, summary = notes.night(D2, "--daily-note")
+    assert code == 0 and summary["created"] == D2 and summary["daily_note"] == "existed"
+    assert git(notes.bare, "show", f"day/{D2}:{daily(D2)}") == mine.rstrip("\n")

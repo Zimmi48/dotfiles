@@ -18,6 +18,11 @@ let
   home = config.users.users.theo.home;
   codeDir = "${home}/git/assistant";
   notesDir = "${home}/git/notes";
+  # The central notes repository (bare), which the laptops push to, and the
+  # worktree of ~/git/notes where the assistant writes (detached HEAD).
+  notesBare = "${home}/git/notes.git";
+  notesWorktree = "${home}/git/notes-assistant";
+  notes-tools = pkgs.callPackage ./notes { };
   # GitHub's host key (https://api.github.com/meta): with its home hidden,
   # ssh doesn't see the user's known_hosts.
   githubKnownHosts = pkgs.writeText "github-known-hosts" ''
@@ -138,6 +143,52 @@ in
     timerConfig.OnCalendar = "Mon..Fri *-*-* 04:00:00";
   };
 
+  # Before it, from Monday to Friday (branches and daily notes go together:
+  # weekend notes stay on Friday's branch, squashed with it on Monday):
+  # squash the day branches of the notes into `main`, start today's with its
+  # daily note from the Foam template (not filled in), push `main` to
+  # `backup` (GitHub, with the deploy key), and move ~/git/notes to today's
+  # branch (notes/notes-night).
+  # It works in a worktree of ~/git/notes kept for it, ~/git/notes-assistant.
+  # Its summary, for the assistant: /var/lib/assistant/notes-night.json.
+  # Does nothing until the central repository, ~/git/notes.git, exists.
+  systemd.services.notes-night = {
+    description = "Notes: squash the day branches, start today's";
+    unitConfig.ConditionPathExists = [
+      notesBare
+      notesWorktree
+    ];
+    wants = [ "network-online.target" ];
+    after = [ "network-online.target" ];
+    before = [ "assistant-night.service" ];
+    environment.GIT_SSH_COMMAND = gitSshCommand;
+    serviceConfig = confinement // {
+      Type = "oneshot";
+      # 2: a conflict, written in the summary for the dashboard.
+      SuccessExitStatus = 2;
+      ExecStart = pkgs.writeShellScript "notes-night" ''
+        ${notes-tools.night}/bin/notes-night ${notesWorktree} --daily-note \
+          --sync ${notesDir} --day ${notesDir} \
+          > /var/lib/assistant/notes-night.json.new
+        status=$?
+        mv /var/lib/assistant/notes-night.json.new /var/lib/assistant/notes-night.json
+        exit $status
+      '';
+      StateDirectory = "assistant";
+      StateDirectoryMode = "0700";
+      BindPaths = [
+        notesDir
+        notesBare
+        notesWorktree
+      ];
+      BindReadOnlyPaths = confinement.BindReadOnlyPaths ++ [ notesDeployKey ];
+    };
+  };
+  systemd.timers.notes-night = {
+    wantedBy = [ "timers.target" ];
+    timerConfig.OnCalendar = "Mon..Fri *-*-* 03:30:00";
+  };
+
   environment.persistence."/persist".directories = [
     {
       directory = "/var/lib/assistant";
@@ -175,8 +226,12 @@ in
     serviceConfig = confinement // {
       Type = "oneshot";
       WorkingDirectory = notesDir;
-      # The review covers the commits of all machines.
-      ExecStartPre = "${pkgs.git}/bin/git pull --quiet --ff-only";
+      # The review covers the commits of all machines: with day branches,
+      # notes-sync; before (on `main`, where notes-sync does nothing), pull.
+      ExecStartPre = [
+        "${notes-tools}/bin/notes-sync ${notesDir}"
+        "${pkgs.git}/bin/git pull --quiet --ff-only"
+      ];
       ExecStart = lib.escapeShellArgs [
         "${pkgs.python3}/bin/python3"
         "-I"
@@ -189,7 +244,11 @@ in
         "--model"
         llamaLargeModel
       ];
-      BindPaths = [ notesDir ];
+      # "-": the central repository may not exist yet.
+      BindPaths = [
+        notesDir
+        "-${notesBare}"
+      ];
       BindReadOnlyPaths = confinement.BindReadOnlyPaths ++ [
         notesDeployKey
         # Email counts, from Thunderbird's local indexes.
@@ -239,6 +298,9 @@ in
         CacheDirectory = "notes-mail-search";
         BindPaths = [ notesDir ];
         BindReadOnlyPaths = confinement.BindReadOnlyPaths ++ [
+          # Where it pulls from once the notes use day branches ("-": it may
+          # not exist yet). notes-sync then keeps the notes current anyway.
+          "-${notesBare}"
           notesDeployKey
           "${home}/.thunderbird"
         ];
