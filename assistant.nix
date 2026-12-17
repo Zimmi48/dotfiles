@@ -27,6 +27,15 @@ let
   # Created by hand: git clone ~/git/notes.git ~/git/notes-assistant-writes
   notesClone = "${home}/git/notes-assistant-writes";
   notes-tools = pkgs.callPackage ./notes { };
+  # A push to the central repository only writes objects and refs: what git
+  # runs or reads as settings there (hooks, among them the update hook that
+  # guards `main`, config, info/) stays read-only for the units that push.
+  # "-": it may not exist yet.
+  notesBareGuards = [
+    "-${notesBare}/hooks"
+    "-${notesBare}/config"
+    "-${notesBare}/info"
+  ];
   # GitHub's host key (https://api.github.com/meta): with its home hidden,
   # ssh doesn't see the user's known_hosts.
   githubKnownHosts = pkgs.writeText "github-known-hosts" ''
@@ -119,6 +128,7 @@ let
         "-${notesBare}"
         "-${notesClone}"
       ];
+      BindReadOnlyPaths = confinement.BindReadOnlyPaths ++ notesBareGuards;
       # Mail, models and the tailnet only: no other address family.
       RestrictAddressFamilies = [
         "AF_INET"
@@ -205,7 +215,7 @@ in
         notesBare
         notesWorktree
       ];
-      BindReadOnlyPaths = confinement.BindReadOnlyPaths ++ [ notesDeployKey ];
+      BindReadOnlyPaths = confinement.BindReadOnlyPaths ++ [ notesDeployKey ] ++ notesBareGuards;
     };
   };
   systemd.timers.notes-night = {
@@ -273,11 +283,14 @@ in
         notesDir
         "-${notesBare}"
       ];
-      BindReadOnlyPaths = confinement.BindReadOnlyPaths ++ [
-        notesDeployKey
-        # Email counts, from Thunderbird's local indexes.
-        "${home}/.thunderbird"
-      ];
+      BindReadOnlyPaths =
+        confinement.BindReadOnlyPaths
+        ++ [
+          notesDeployKey
+          # Email counts, from Thunderbird's local indexes.
+          "${home}/.thunderbird"
+        ]
+        ++ notesBareGuards;
     };
   };
 

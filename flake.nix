@@ -117,6 +117,9 @@
     {
       packages.${system}.notes-tools = nixpkgs.legacyPackages.${system}.callPackage ./notes { };
       checks.${system} = self.packages.${system}.notes-tools.tests // {
+        notes-bare-guard = import ./notes-bare-guard-test.nix {
+          pkgs = nixpkgs.legacyPackages.${system};
+        };
         assistant-mail-block = import ./assistant-mail-block-test.nix {
           pkgs = nixpkgs.legacyPackages.${system};
         };
