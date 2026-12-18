@@ -193,17 +193,18 @@ in
     '')
   ];
 
-  # The night run, before the owner gets up, on working days.
+  # The night run, before the owner gets up, every night (mail comes at
+  # weekends too; without a day branch it reads the notes' `main`).
   systemd.services.assistant-night = lib.recursiveUpdate (assistantService "night") {
     description = "Assistant: night run";
     serviceConfig.Type = "oneshot";
   };
   systemd.timers.assistant-night = {
     wantedBy = [ "timers.target" ];
-    timerConfig.OnCalendar = "Mon..Fri *-*-* 04:00:00";
+    timerConfig.OnCalendar = "*-*-* 04:00:00";
   };
 
-  # Before it, from Monday to Friday (branches and daily notes go together:
+  # Before it on working days, from Monday to Friday (branches and daily notes go together:
   # weekend notes stay on Friday's branch, squashed with it on Monday):
   # squash the day branches of the notes into `main`, start today's with its
   # daily note from the Foam template (not filled in), push `main` to
