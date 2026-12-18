@@ -87,6 +87,14 @@ let
     ProtectControlGroups = true;
     RestrictSUIDSGID = true;
     LockPersonality = true;
+    ProtectKernelLogs = true;
+    ProtectClock = true;
+    ProtectHostname = true;
+    RestrictNamespaces = true;
+    RestrictRealtime = true;
+    SystemCallFilter = [ "@system-service" ];
+    # MemoryDenyWriteExecute is set per unit: not for notes-night, whose
+    # foam-cli runs on Node.js (a JIT).
   };
 
   # The assistant's service. Its Python environment must match the list in
@@ -108,12 +116,17 @@ let
     ]
   );
   assistantPort = 8016;
-  # /persist/etc/assistant/ (root only) contains:
+  # /persist/etc/assistant/ (root only) contains, given to the units as
+  # credentials (not environment variables, which the user's other processes
+  # can read in /proc):
   # - config.toml: account, folder names and limits (see the repository's
-  #   config.example.toml), given to the units as a credential;
-  # - secrets.env: ASSISTANT_IMAP_USER, ASSISTANT_IMAP_PASSWORD,
-  #   ASSISTANT_DASHBOARD_PASSWORD_HASH (from `assistant hash-password`) and
-  #   ASSISTANT_SESSION_SECRET (e.g. `openssl rand -hex 32`).
+  #   config.example.toml);
+  # - secrets.env: the secrets, `ASSISTANT_IMAP_PASSWORD=...` lines in the
+  #   format of EnvironmentFile= (names in the repository's
+  #   src/assistant/config.py; the dashboard's hash from
+  #   `assistant hash-password`, the session secret e.g. from
+  #   `openssl rand -hex 32`). Given as one credential, which the assistant
+  #   parses itself.
   assistantService = command: {
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
@@ -128,8 +141,12 @@ let
         "${codeDir}/bin/assistant"
         command
       ];
-      EnvironmentFile = "/persist/etc/assistant/secrets.env";
-      LoadCredential = "config.toml:/persist/etc/assistant/config.toml";
+      LoadCredential = map (name: "${name}:/persist/etc/assistant/${name}") [
+        "config.toml"
+        "secrets.env"
+      ];
+      # Python doesn't need writable and executable memory (no JIT).
+      MemoryDenyWriteExecute = true;
       StateDirectory = "assistant";
       StateDirectoryMode = "0700";
       # The notes: read at today's branch in the central repository, written
@@ -269,6 +286,7 @@ in
     serviceConfig = confinement // {
       Type = "oneshot";
       WorkingDirectory = notesDir;
+      MemoryDenyWriteExecute = true;
       # The review covers the commits of all machines: with day branches,
       # notes-sync; before (on `main`, where notes-sync does nothing), pull.
       ExecStartPre = [
@@ -350,6 +368,7 @@ in
           notesDeployKey
           "${home}/.thunderbird"
         ];
+        MemoryDenyWriteExecute = true;
         Nice = 10;
         IOSchedulingClass = "idle";
         Restart = "on-failure";
