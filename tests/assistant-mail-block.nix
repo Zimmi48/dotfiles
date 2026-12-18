@@ -7,7 +7,7 @@ pkgs.testers.runNixOSTest {
   nodes.machine =
     { pkgs, ... }:
     {
-      imports = [ (import ./assistant-mail-block.nix [ "blocked" ]) ];
+      imports = [ (import ../assistant-mail-block.nix [ "blocked" ]) ];
       # The firewall as on the real host (iptables backend).
       networking.firewall.enable = true;
       users.users.alice.isNormalUser = true;

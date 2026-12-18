@@ -3,7 +3,7 @@
 # (which run as the same user) still can. systemd puts each unit's control
 # group in an nftables set when it starts (NFTSet=); a table of its own
 # rejects these ports for that set. It sits next to the firewall, whatever
-# its backend. Tested by assistant-mail-block-test.nix.
+# its backend. Tested by tests/assistant-mail-block.nix.
 #
 # Usage, in imports: (import ./assistant-mail-block.nix [ "unit-a" "unit-b" ])
 units:
