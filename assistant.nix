@@ -115,6 +115,9 @@ let
     ]
   );
   assistantPort = 8016;
+  # Addresses on the LAN or the tailnet that the night run needs (e.g. a model
+  # server's tailnet address); everything else private is denied to it.
+  assistantNightAllowed = [ ];
   # /persist/etc/assistant/ (root only) contains, given to the units as
   # credentials (not environment variables, which the user's other processes
   # can read in /proc):
@@ -196,6 +199,22 @@ in
   systemd.services.assistant-night = lib.recursiveUpdate (assistantService "night") {
     description = "Assistant: night run";
     serviceConfig.Type = "oneshot";
+    # The night run reads the pages of trusted emails' links (the guarded
+    # fetcher, which already refuses these addresses itself): as a second
+    # guard, no private, link-local, multicast or tailnet address is reachable
+    # from the unit, except loopback (systemd-resolved's stub resolver, the
+    # search server). A server the unit needs on the LAN or the tailnet (a
+    # model, IMAP or calendar server) goes in assistantNightAllowed.
+    serviceConfig.IPAddressDeny = [
+      "link-local"
+      "multicast"
+      "10.0.0.0/8"
+      "172.16.0.0/12"
+      "192.168.0.0/16"
+      "100.64.0.0/10"
+      "fc00::/7"
+    ];
+    serviceConfig.IPAddressAllow = [ "localhost" ] ++ assistantNightAllowed;
   };
   systemd.timers.assistant-night = {
     wantedBy = [ "timers.target" ];
