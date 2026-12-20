@@ -10,7 +10,6 @@
   config,
   lib,
   pkgs,
-  llamaLargeModel,
   ...
 }:
 
@@ -173,7 +172,6 @@ in
       "assistant-night"
       "notes-night"
       "notes-mail-search"
-      "weekly-review"
     ])
   ];
 
@@ -259,68 +257,10 @@ in
     }
   ];
 
-  # Every Monday night, draft a review of the previous week's daily notes
-  # in ~/git/notes/review/, synced through git since the notes are written
-  # on several machines.
-  # By default Thunderbird only keeps INBOX up to date, but the review counts
-  # emails in all folders from its local indexes.
+  # By default Thunderbird only keeps INBOX up to date; the search server below
+  # reads every local folder, so keep them all current.
   home-manager.users.theo.programs.thunderbird.settings."mail.server.default.check_all_folders_for_new" =
     true;
-  systemd.timers.weekly-review = {
-    wantedBy = [ "timers.target" ];
-    timerConfig.OnCalendar = "Mon *-*-* 02:00:00";
-  };
-  systemd.services.weekly-review = {
-    description = "Weekly review of the daily notes, by a local LLM";
-    # Not just `requires`: if the server dies, stop waiting for it.
-    bindsTo = [ "llama-cpp-large.service" ];
-    wants = [ "network-online.target" ];
-    after = [
-      "llama-cpp-large.service"
-      "network-online.target"
-    ];
-    path = [
-      pkgs.git
-      pkgs.openssh
-    ];
-    environment.GIT_SSH_COMMAND = gitSshCommand;
-    serviceConfig = confinement // {
-      Type = "oneshot";
-      WorkingDirectory = notesDir;
-      MemoryDenyWriteExecute = true;
-      # The review covers the commits of all machines: with day branches,
-      # notes-sync; before (on `main`, where notes-sync does nothing), pull.
-      ExecStartPre = [
-        "${notes-tools}/bin/notes-sync ${notesDir}"
-        "${pkgs.git}/bin/git pull --quiet --ff-only"
-      ];
-      ExecStart = lib.escapeShellArgs [
-        "${pkgs.python3}/bin/python3"
-        "-I"
-        "-B"
-        "${codeDir}/weekly-review/weekly-review.py"
-        "--notes-dir"
-        notesDir
-        "--endpoint"
-        "http://127.0.0.1:8013"
-        "--model"
-        llamaLargeModel
-      ];
-      # "-": the central repository may not exist yet.
-      BindPaths = [
-        notesDir
-        "-${notesBare}"
-      ];
-      BindReadOnlyPaths =
-        confinement.BindReadOnlyPaths
-        ++ [
-          notesDeployKey
-          # Email counts, from Thunderbird's local indexes.
-          "${home}/.thunderbird"
-        ]
-        ++ notesBareGuards;
-    };
-  };
 
   # Read-only search of the notes and of Thunderbird's local mail folders,
   # as tools (MCP) for OpenClaw. Its keyword index is in the (impermanent)
