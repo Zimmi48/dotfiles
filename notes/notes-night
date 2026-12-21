@@ -2,9 +2,9 @@
 """notes-night [options] WORKTREE: the night's work on the notes branches.
 
 Run on the machine with the central repository, in a worktree used only for
-this (detached HEAD), whose `origin` is the central repository, from Monday to
-Friday: day branches and daily notes go together, so on a Saturday or Sunday it
-does nothing, and weekend notes stay on Friday's branch until Monday.
+this (detached HEAD), whose `origin` is the central repository, every night:
+on a Saturday or Sunday it does all the night's work, day branch included, but
+makes no daily note, as on a vacation day.
 
 1. `--sync CHECKOUT`: first commit and push what the owner saved there (notes-sync).
 2. With a `backup` remote: collect the day branches pushed there while the central
@@ -22,10 +22,10 @@ does nothing, and weekend notes stay on Friday's branch until Monday.
 7. `--daily-note`: create today's note on today's branch
    with `foam daily --create` (the notes' own template, not filled in), and write
    `[[YYYY-MM-DD]]` after the previous note's empty `Note suivante :` line.
-   With `--vacations FILE` (the assistant's, written by its dashboard: a JSON list
+   None on a Saturday or Sunday. With `--vacations FILE` (the assistant's, written by its dashboard: a JSON list
    of {"first": "YYYY-MM-DD", "last": "YYYY-MM-DD"}, both days included), no note
    is made on a day of a vacation; the rest of the night's work goes on. The first
-   note after it links back to the last one before. A missing file: no vacation; an
+   note after a weekend or a vacation links back to the last one before. A missing file: no vacation; an
    unreadable one: the note is made, and the summary says why in `vacations_error`.
 8. `--day CHECKOUT`: move that checkout to today's branch (notes-day).
 
@@ -287,7 +287,7 @@ def main():
     p.add_argument("--sync", metavar="CHECKOUT")
     p.add_argument("--day", metavar="CHECKOUT")
     p.add_argument("--daily-note", action="store_true",
-                   help="create today's note from the Foam template")
+                   help="create today's note from the Foam template, except at weekends")
     p.add_argument("--vacations", metavar="FILE",
                    help="with --daily-note: no note on a day of these vacations")
     a = p.parse_args()
@@ -295,11 +295,6 @@ def main():
     summary = {"today": today, "squashed": [], "empty": [], "collected": [], "carried_over": [],
                "deleted": [], "conflicts": [],
                "suggestions": {"taken": [], "declined": [], "open": [], "to_rewrite": []}}
-    if datetime.date.fromisoformat(today).weekday() >= 5:
-        # Day branches and daily notes go together: none at weekends. Weekend notes
-        # stay on Friday's branch, squashed on Monday.
-        print(json.dumps({"today": today, "weekend": True}))
-        return
     if a.sync:
         r = run(["notes-sync", a.sync], cwd=wt)
         summary["sync"] = r.returncode
@@ -330,7 +325,9 @@ def main():
             git("push", "--quiet", "origin", f"{new_tip}:refs/heads/day/{today}", cwd=wt)
             git("push", "--quiet", "origin", "refs/notes-night/*:refs/notes-night/*", cwd=wt)
             today_tip = new_tip
-        if a.daily_note and a.vacations and on_vacation(a.vacations, today, summary):
+        if a.daily_note and datetime.date.fromisoformat(today).weekday() >= 5:
+            summary["daily_note"] = "weekend"  # a day branch, no note: as on vacation
+        elif a.daily_note and a.vacations and on_vacation(a.vacations, today, summary):
             summary["daily_note"] = "vacation"
         elif a.daily_note:
             today_tip = daily_note(wt, today, summary)

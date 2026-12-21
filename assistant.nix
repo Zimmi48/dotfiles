@@ -116,14 +116,13 @@ in
     ];
   };
 
-  # Before the night run on working days, from Monday to Friday (branches
-  # and daily notes go together: weekend notes stay on Friday's branch,
-  # squashed with it on Monday): squash the day branches of the notes into
-  # `main`, start today's with its daily note from the Foam template (not
-  # filled in), push `main` to `backup` (GitHub, with the deploy key), and
-  # move ~/git/notes to today's branch (notes/notes-night). No daily note on
-  # the days of the owner's vacations, which the assistant's dashboard
-  # writes to /var/lib/assistant/vacations.json; the rest goes on.
+  # Before the night run, every night: squash the day branches of the notes
+  # into `main`, start today's with its daily note from the Foam template
+  # (not filled in), push `main` to `backup` (GitHub, with the deploy key),
+  # and move ~/git/notes to today's branch (notes/notes-night). No daily note
+  # on Saturdays and Sundays, nor on the days of the owner's vacations, which
+  # the assistant's dashboard writes to /var/lib/assistant/vacations.json;
+  # the rest goes on.
   # It works in a worktree of ~/git/notes kept for it, ~/git/notes-assistant.
   # Its summary, for the assistant: /var/lib/assistant/notes-night.json.
   # Does nothing until the central repository, ~/git/notes.git, exists.
@@ -163,7 +162,7 @@ in
   };
   systemd.timers.notes-night = {
     wantedBy = [ "timers.target" ];
-    timerConfig.OnCalendar = "Mon..Fri *-*-* 03:30:00";
+    timerConfig.OnCalendar = "*-*-* 03:30:00";
   };
 
   environment.persistence."/persist".directories = [

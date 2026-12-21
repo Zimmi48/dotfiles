@@ -262,27 +262,39 @@ def test_several_days_off(notes):
     assert "before leaving" in git(notes.bare, "show", f"day/{D4}:topic.md")
 
 
-def test_weekend_stays_on_fridays_branch(notes):
+def test_weekend_is_like_a_vacation(notes):
+    # Every night has its day branch; Saturday and Sunday have no daily note.
     fri, sat, sun, mon = "2026-12-18", "2026-12-19", "2026-12-20", "2026-12-21"
-    notes.night(fri)
-    notes.sync(notes.a)
+    code, summary = notes.night(fri, "--daily-note")
+    assert code == 0 and summary["daily_note"] == "created", summary
+    assert notes.day(notes.a).returncode == 0
     append(notes.a, "topic.md", "friday\n")
-    notes.sync(notes.a)
-    branches = git(notes.bare, "branch", "--list")
-    main = git(notes.bare, "rev-parse", "main")
-    for day in (sat, sun):
-        fri_tip = git(notes.bare, "rev-parse", f"day/{fri}")
-        code, summary = notes.night(day, "--daily-note")
-        assert code == 0 and summary == {"today": day, "weekend": True}
-        # No branch, no note, no squash.
-        assert git(notes.bare, "branch", "--list") == branches
-        assert git(notes.bare, "rev-parse", "main", f"day/{fri}") == f"{main}\n{fri_tip}"
-        append(notes.a, "topic.md", f"{day}\n")
-        assert notes.sync(notes.a).returncode == 0
-        assert branch(notes.a) == f"day/{fri}"
-    code, summary = notes.night(mon)
-    assert summary["squashed"] == [fri]
-    assert f"friday\n{sat}\n{sun}" in git(notes.bare, "show", "main:topic.md")
+    assert notes.sync(notes.a).returncode == 0
+    code, summary = notes.night(sat, "--daily-note")
+    assert code == 0 and summary["daily_note"] == "weekend", summary
+    assert summary["squashed"] == [fri] and summary["created"] == sat
+    assert "friday" in git(notes.bare, "show", "main:topic.md")
+    assert git(notes.bare, "rev-parse", f"day/{sat}") == git(notes.bare, "rev-parse", "main")
+    assert daily(sat) not in git(notes.bare, "ls-tree", "-r", "--name-only", f"day/{sat}")
+    assert branch(notes.dell) == f"day/{sat}"
+    assert notes.day(notes.a).returncode == 0 and branch(notes.a) == f"day/{sat}"
+    append(notes.a, "topic.md", "saturday\n")
+    assert notes.sync(notes.a).returncode == 0
+    code, summary = notes.night(sun, "--daily-note")
+    assert code == 0 and summary["daily_note"] == "weekend", summary
+    assert summary["squashed"] == [sat] and summary["created"] == sun
+    assert daily(sun) not in git(notes.bare, "ls-tree", "-r", "--name-only", f"day/{sun}")
+    # Nothing written on Sunday: an empty day, no commit.
+    code, summary = notes.night(mon, "--daily-note")
+    assert code == 0 and summary["daily_note"] == "created", summary
+    assert summary["empty"] == [sun] and summary["created"] == mon
+    assert notes.main_log().count("Notes of") == 2  # Friday, Saturday
+    assert git(notes.bare, "show", "main:topic.md").endswith("friday\nsaturday")
+    # Monday's note links back to Friday's, and Friday's on to Monday's.
+    note = git(notes.bare, "show", f"day/{mon}:{daily(mon)}")
+    assert note.startswith(f"Note précédente : [[{fri}]]\n")
+    assert git(notes.bare, "show", f"day/{mon}:{daily(fri)}").splitlines()[1] == \
+        f"Note suivante : [[{mon}]]"
 
 
 def test_rerun_on_the_same_day_changes_nothing(notes):
