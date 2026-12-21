@@ -1,5 +1,26 @@
 {
   "nodes": {
+    "assistant": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797852232,
+        "narHash": "sha256-E9KJ4EiDwkDLUS6+T/SimMNuhFVnqQ0lBlP40eRYWfQ=",
+        "ref": "main",
+        "rev": "b7450bdd89d7383451a0cbc42c2c6b3f774cd13e",
+        "revCount": 307,
+        "type": "git",
+        "url": "file:///home/theo/git/assistant"
+      },
+      "original": {
+        "ref": "main",
+        "type": "git",
+        "url": "file:///home/theo/git/assistant"
+      }
+    },
     "home-manager": {
       "inputs": {
         "nixpkgs": [
@@ -84,6 +105,7 @@
     },
     "root": {
       "inputs": {
+        "assistant": "assistant",
         "home-manager": "home-manager",
         "impermanence": "impermanence",
         "nixpkgs": "nixpkgs",

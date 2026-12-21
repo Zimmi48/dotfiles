@@ -19,6 +19,12 @@
     impermanence.inputs.home-manager.follows = "home-manager";
     vscode-extensions.url = "github:nix-community/nix-vscode-extensions";
     vscode-extensions.inputs.nixpkgs.follows = "nixpkgs";
+    # The personal assistant's NixOS module (assistant.nix), from the main
+    # branch of its local repository: `nix flake update assistant` after a
+    # change of the module there. Its code itself runs from the deployed
+    # checkout. Only fetched when a host imports assistant.nix.
+    assistant.url = "git+file:///home/theo/git/assistant?ref=main";
+    assistant.inputs.nixpkgs.follows = "nixpkgs";
   };
 
   outputs =
@@ -118,9 +124,6 @@
       packages.${system}.notes-tools = nixpkgs.legacyPackages.${system}.callPackage ./notes { };
       checks.${system} = self.packages.${system}.notes-tools.tests // {
         notes-bare-guard = import ./tests/notes-bare-guard.nix {
-          pkgs = nixpkgs.legacyPackages.${system};
-        };
-        assistant-mail-block = import ./tests/assistant-mail-block.nix {
           pkgs = nixpkgs.legacyPackages.${system};
         };
       };

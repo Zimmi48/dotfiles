@@ -1,8 +1,13 @@
-# The personal assistant's units. Its code is in a private repository,
-# ~/git/assistant, so that it can change without a rebuild: the units run
-# it from there, read-only. That checkout is only updated with its
-# `bin/deploy`, which runs its tests first. Only a new dependency needs a
-# change here.
+# The personal assistant. Its units, their sandbox and the block of outgoing
+# mail are in its repository's NixOS module (the flake input `assistant`,
+# services.assistant); this is the instance, and the workflow of the notes
+# that isn't the assistant's.
+#
+# Its code runs from a private checkout, ~/git/assistant, so that it can
+# change without a rebuild: the units run it from there, read-only. That
+# checkout is only updated with its `bin/deploy`, which runs its tests
+# first. Only a new dependency, or a change of the module, needs a rebuild
+# (after `nix flake update assistant`).
 #
 # The units run as the user, but see nothing of the home directory besides
 # what they need (`ProtectHome = "tmpfs"`, then bind mounts).
@@ -10,37 +15,22 @@
   config,
   lib,
   pkgs,
+  assistant,
   ...
 }:
 
 let
   home = config.users.users.theo.home;
-  codeDir = "${home}/git/assistant";
   notesDir = "${home}/git/notes";
   # The central notes repository (bare), which the laptops push to, and the
   # worktree of ~/git/notes where notes-night squashes (detached HEAD).
   notesBare = "${home}/git/notes.git";
   notesWorktree = "${home}/git/notes-assistant";
-  # The assistant's own clone of the central repository, in its state
-  # directory, where it writes approved additions (day branches) and
-  # suggestions (assistant/suggestions). Its units make it if it is missing.
-  notesClone = "/var/lib/assistant/notes";
-  makeNotesClone = pkgs.writeShellScript "make-notes-clone" ''
-    if [ -d ${notesBare} ] && [ ! -e ${notesClone} ]; then
-      exec 9> /var/lib/assistant/notes-writer.lock
-      ${pkgs.util-linux}/bin/flock 9
-      if [ ! -e ${notesClone} ]; then
-        rm -rf ${notesClone}.new
-        ${pkgs.git}/bin/git clone --quiet ${notesBare} ${notesClone}.new
-        mv ${notesClone}.new ${notesClone}
-      fi
-    fi
-  '';
   notes-tools = pkgs.callPackage ./notes { };
   # A push to the central repository only writes objects and refs: what git
   # runs or reads as settings there (hooks, among them the update hook that
   # guards `main`, config, info/) stays read-only for the units that push.
-  # "-": it may not exist yet.
+  # "-": it may not exist yet. (The module does the same for its units.)
   notesBareGuards = [
     "-${notesBare}/hooks"
     "-${notesBare}/config"
@@ -68,165 +58,70 @@ let
     "-o"
     "UserKnownHostsFile=${githubKnownHosts}"
   ];
-  # Hardening shared by the units.
-  confinement = {
-    User = "theo";
-    ProtectSystem = "strict";
-    ProtectHome = "tmpfs";
-    BindReadOnlyPaths = [
-      codeDir
-      # The user's git configuration (identity of the commits).
-      "${home}/.config/git"
-    ];
-    PrivateTmp = true;
-    PrivateDevices = true;
-    NoNewPrivileges = true;
-    ProtectKernelTunables = true;
-    ProtectKernelModules = true;
-    ProtectControlGroups = true;
-    RestrictSUIDSGID = true;
-    LockPersonality = true;
-    ProtectKernelLogs = true;
-    ProtectClock = true;
-    ProtectHostname = true;
-    RestrictNamespaces = true;
-    RestrictRealtime = true;
-    SystemCallFilter = [ "@system-service" ];
-    # MemoryDenyWriteExecute is set per unit: not for notes-night, whose
-    # foam-cli runs on Node.js (a JIT).
-  };
-
-  # The assistant's service. Its Python environment must match the list in
-  # the repository's flake.nix.
-  assistantPython = pkgs.python3.withPackages (
-    ps: with ps; [
-      caldav
-      icalendar
-      imap-tools
-      itsdangerous
-      jinja2
-      mcp
-      openai
-      pydantic
-      pydantic-ai-slim
-      recurring-ical-events
-      starlette
-      uvicorn
-    ]
-  );
-  assistantPort = 8016;
-  # Addresses on the LAN or the tailnet that the night run needs (e.g. a model
-  # server's tailnet address); everything else private is denied to it.
-  assistantNightAllowed = [ ];
-  # /persist/etc/assistant/ (root only) contains, given to the units as
-  # credentials (not environment variables, which the user's other processes
-  # can read in /proc):
-  # - config.toml: account, folder names and limits (see the repository's
-  #   config.example.toml);
-  # - secrets.env: the secrets, `ASSISTANT_IMAP_PASSWORD=...` lines in the
-  #   format of EnvironmentFile= (names in the repository's
-  #   src/assistant/config.py; the dashboard's hash from
-  #   `assistant hash-password`, the session secret e.g. from
-  #   `openssl rand -hex 32`). Given as one credential, which the assistant
-  #   parses itself.
-  assistantService = command: {
-    after = [ "network-online.target" ];
-    wants = [ "network-online.target" ];
-    environment.ASSISTANT_CONFIG = "%d/config.toml";
-    # The notes reader and writers run git.
-    path = [ pkgs.git ];
-    serviceConfig = confinement // {
-      ExecStart = lib.escapeShellArgs [
-        "${assistantPython}/bin/python3"
-        "-I"
-        "-B"
-        "${codeDir}/bin/assistant"
-        command
-      ];
-      LoadCredential = map (name: "${name}:/persist/etc/assistant/${name}") [
-        "config.toml"
-        "secrets.env"
-      ];
-      # Python doesn't need writable and executable memory (no JIT).
-      MemoryDenyWriteExecute = true;
-      StateDirectory = "assistant";
-      StateDirectoryMode = "0700";
-      # The notes: read at today's branch in the central repository, written
-      # through the assistant's clone, which pushes there ("-": it may not
-      # exist yet).
-      BindPaths = [ "-${notesBare}" ];
-      ExecStartPre = [ makeNotesClone ];
-      BindReadOnlyPaths = confinement.BindReadOnlyPaths ++ notesBareGuards;
-      # Mail, models and the tailnet only: no other address family.
-      RestrictAddressFamilies = [
-        "AF_INET"
-        "AF_INET6"
-        "AF_UNIX"
-      ];
-      UMask = "0077";
-    };
-  };
+  # The sandbox of the assistant's units, for notes-night.
+  confinement = config.services.assistant.hardening;
 in
 {
-  # Nothing these units run can send an email (ports 25, 465 and 587).
-  imports = [
-    (import ./assistant-mail-block.nix [
-      "assistant-dashboard"
-      "assistant-night"
-      "notes-night"
-      "notes-mail-search"
-    ])
-  ];
+  imports = [ assistant.nixosModules.default ];
 
-  # The dashboard, on the tailnet only, which also runs what is approved.
-  systemd.services.assistant-dashboard = lib.recursiveUpdate (assistantService "dashboard") {
-    description = "Assistant: dashboard and executor";
-    wantedBy = [ "multi-user.target" ];
-    serviceConfig.Restart = "on-failure";
+  services.assistant = {
+    enable = true;
+    user = "theo";
+    codeDir = "${home}/git/assistant";
+    # Root only. config.toml: account, folder names and limits (see the
+    # repository's config.example.toml); secrets.env: the secrets, in the
+    # format of EnvironmentFile= (names in the repository's
+    # src/assistant/config.py; the dashboard's hash from
+    # `assistant hash-password`, the session secret e.g. from
+    # `openssl rand -hex 32`).
+    credentialsDir = "/persist/etc/assistant";
+    # The user's git configuration (identity of the commits).
+    extraReadOnlyPaths = [ "${home}/.config/git" ];
+    # The notes: read at today's branch in the central repository, written
+    # through the assistant's clone, /var/lib/assistant/notes, which pushes
+    # there.
+    notes.repository = notesBare;
+    # Addresses on the LAN or the tailnet that the night run needs (e.g. a
+    # model server's tailnet address); everything else private is denied to
+    # it.
+    night.allowedAddresses = [ ];
+    # The dashboard, on the tailnet only (config.toml: host 0.0.0.0, port
+    # 8016).
+    dashboard.firewallInterfaces = [ "tailscale0" ];
+    # Read-only search of the notes and of Thunderbird's local mail folders,
+    # as tools (MCP) for OpenClaw. Its keyword index is in the (impermanent)
+    # cache: after a reboot, it is rebuilt from scratch, which takes about a
+    # minute. Thunderbird must run here to keep the mail current. The notes
+    # are written on several machines: they are pulled (fast-forward only)
+    # before each refresh. After a deploy, restart it to run the new code.
+    search = {
+      enable = true;
+      inherit notesDir;
+      pullNotes = true;
+      thunderbirdDir = "${home}/.thunderbird";
+    };
+    # Nothing these units run can send an email (ports 25, 465 and 587):
+    # the module's, and notes-night.
+    mailBlock.extraUnits = [ "notes-night" ];
   };
-  networking.firewall.interfaces.tailscale0.allowedTCPPorts = [ assistantPort ];
 
-  # E.g. `assistant hash-password`. The commands that need the secrets run
-  # as units instead: `sudo systemctl start assistant-night`.
-  environment.systemPackages = [
-    (pkgs.writeShellScriptBin "assistant" ''
-      exec ${assistantPython}/bin/python3 -I -B ${codeDir}/bin/assistant "$@"
-    '')
-  ];
-
-  # The night run, before the owner gets up, every night (mail comes at
-  # weekends too; without a day branch it reads the notes' `main`).
-  systemd.services.assistant-night = lib.recursiveUpdate (assistantService "night") {
-    description = "Assistant: night run";
-    serviceConfig.Type = "oneshot";
-    # The night run reads the pages of trusted emails' links (the guarded
-    # fetcher, which already refuses these addresses itself): as a second
-    # guard, no private, link-local, multicast or tailnet address is reachable
-    # from the unit, except loopback (systemd-resolved's stub resolver, the
-    # search server). A server the unit needs on the LAN or the tailnet (a
-    # model, IMAP or calendar server) goes in assistantNightAllowed.
-    serviceConfig.IPAddressDeny = [
-      "link-local"
-      "multicast"
-      "10.0.0.0/8"
-      "172.16.0.0/12"
-      "192.168.0.0/16"
-      "100.64.0.0/10"
-      "fc00::/7"
+  # The search server pulls the notes with the deploy key, from the central
+  # repository once the notes use day branches ("-": it may not exist yet;
+  # notes-sync then keeps the notes current anyway).
+  systemd.services.notes-mail-search = {
+    environment.GIT_SSH_COMMAND = gitSshCommand;
+    serviceConfig.BindReadOnlyPaths = lib.mkAfter [
+      "-${notesBare}"
+      notesDeployKey
     ];
-    serviceConfig.IPAddressAllow = [ "localhost" ] ++ assistantNightAllowed;
-  };
-  systemd.timers.assistant-night = {
-    wantedBy = [ "timers.target" ];
-    timerConfig.OnCalendar = "*-*-* 04:00:00";
   };
 
-  # Before it on working days, from Monday to Friday (branches and daily notes go together:
-  # weekend notes stay on Friday's branch, squashed with it on Monday):
-  # squash the day branches of the notes into `main`, start today's with its
-  # daily note from the Foam template (not filled in), push `main` to
-  # `backup` (GitHub, with the deploy key), and move ~/git/notes to today's
-  # branch (notes/notes-night).
+  # Before the night run on working days, from Monday to Friday (branches
+  # and daily notes go together: weekend notes stay on Friday's branch,
+  # squashed with it on Monday): squash the day branches of the notes into
+  # `main`, start today's with its daily note from the Foam template (not
+  # filled in), push `main` to `backup` (GitHub, with the deploy key), and
+  # move ~/git/notes to today's branch (notes/notes-night).
   # It works in a worktree of ~/git/notes kept for it, ~/git/notes-assistant.
   # Its summary, for the assistant: /var/lib/assistant/notes-night.json.
   # Does nothing until the central repository, ~/git/notes.git, exists.
@@ -240,6 +135,7 @@ in
     after = [ "network-online.target" ];
     before = [ "assistant-night.service" ];
     environment.GIT_SSH_COMMAND = gitSshCommand;
+    # No MemoryDenyWriteExecute: its foam-cli runs on Node.js (a JIT).
     serviceConfig = confinement // {
       Type = "oneshot";
       # 2: a conflict, written in the summary for the dashboard.
@@ -276,62 +172,8 @@ in
     }
   ];
 
-  # By default Thunderbird only keeps INBOX up to date; the search server below
+  # By default Thunderbird only keeps INBOX up to date; the search server
   # reads every local folder, so keep them all current.
   home-manager.users.theo.programs.thunderbird.settings."mail.server.default.check_all_folders_for_new" =
     true;
-
-  # Read-only search of the notes and of Thunderbird's local mail folders,
-  # as tools (MCP) for OpenClaw. Its keyword index is in the (impermanent)
-  # cache: after a reboot, it is rebuilt from scratch, which takes about a
-  # minute. Thunderbird must run here to keep the mail current. The notes
-  # are written on several machines: they are pulled (fast-forward only)
-  # before each refresh. After a deploy, restart it to run the new code.
-  systemd.services.notes-mail-search =
-    let
-      # The script uses the MCP SDK 2.x API (MCPServer, FastMCP in 1.x).
-      python = pkgs.python3.withPackages (ps: [ ps.mcp ]);
-    in
-    {
-      description = "Search of the notes and emails, for the local LLM (MCP server)";
-      wantedBy = [ "multi-user.target" ];
-      wants = [ "network-online.target" ];
-      after = [ "network-online.target" ];
-      path = [
-        pkgs.git
-        pkgs.openssh
-      ];
-      environment.GIT_SSH_COMMAND = gitSshCommand;
-      serviceConfig = confinement // {
-        ExecStart = lib.escapeShellArgs [
-          "${python}/bin/python3"
-          "-I"
-          "-B"
-          "${codeDir}/notes-mail-search/notes-mail-search.py"
-          "serve"
-          "--notes-dir"
-          notesDir
-          "--pull-notes"
-          "--thunderbird-dir"
-          "${home}/.thunderbird"
-          "--db"
-          "/var/cache/notes-mail-search/index.sqlite"
-          "--port"
-          "8014"
-        ];
-        CacheDirectory = "notes-mail-search";
-        BindPaths = [ notesDir ];
-        BindReadOnlyPaths = confinement.BindReadOnlyPaths ++ [
-          # Where it pulls from once the notes use day branches ("-": it may
-          # not exist yet). notes-sync then keeps the notes current anyway.
-          "-${notesBare}"
-          notesDeployKey
-          "${home}/.thunderbird"
-        ];
-        MemoryDenyWriteExecute = true;
-        Nice = 10;
-        IOSchedulingClass = "idle";
-        Restart = "on-failure";
-      };
-    };
 }
