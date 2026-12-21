@@ -8,7 +8,11 @@ and uncommitted changes are kept. It never loses work: on a conflict it stops
 and says what to do; run it again once the conflict is solved.
 
 It also sets up the repository for the notes tools (idempotent): pull with
-rebase, and the `notes-merge` driver for Markdown files.
+rebase, fetch with prune, and the `notes-merge` driver for Markdown files.
+
+Then it deletes the local day branches gone from the server (the night run deletes
+them there after 14 days), except the current one and those holding commits the
+server doesn't have: those are kept, and it says so.
 """
 
 import subprocess
@@ -26,7 +30,7 @@ def git(*args, check=True, repo="."):
 def setup(repo):
     """Repository settings for the notes tools (shared by all its worktrees)."""
     for key, value in (("pull.ff", "true"), ("pull.rebase", "true"),
-                       ("rebase.autoStash", "true"),
+                       ("rebase.autoStash", "true"), ("remote.origin.prune", "true"),
                        ("merge.notes.name", "notes: combine changes that only touch"),
                        ("merge.notes.driver", "notes-merge %O %A %B %L %P")):
         git("config", key, value, repo=repo)
@@ -43,6 +47,39 @@ def latest_day_branch(repo):
     names = git("for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin/day/",
                 repo=repo).stdout.split()
     return max(names, default=None)
+
+
+def squashed_tips(repo):
+    """The day branches' tips taken into main (its `Squashed-From` trailers), those here."""
+    out = git("log", "--format=%(trailers:key=Squashed-From,valueonly)", "origin/main",
+              check=False, repo=repo).stdout.split()
+    return [t for t in out
+            if git("cat-file", "-e", f"{t}^{{commit}}", check=False, repo=repo).returncode == 0]
+
+
+def clean_up(repo):
+    """Delete the local day branches gone from the server whose commits it has: on one
+    of its branches, or taken into main by the night's squash."""
+    current = git("symbolic-ref", "--quiet", "HEAD", check=False, repo=repo).stdout.strip()
+    branches = git("for-each-ref", "--format=%(refname)", "refs/heads/day/",
+                   repo=repo).stdout.split()
+    remote = set(git("for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin/",
+                     repo=repo).stdout.split())
+    tips = None
+    for ref in branches:
+        name = ref[len("refs/heads/"):]
+        if ref == current or name in remote:
+            continue
+        if tips is None:
+            tips = squashed_tips(repo)
+        mine = git("rev-list", "--count", ref, "--not", "--remotes=origin", *tips,
+                   repo=repo).stdout.strip()
+        if mine != "0":
+            print(f"notes-day: kept {name}, gone from the server: {mine} commit(s) of it "
+                  "exist only here (push them, or delete it with `git branch -D`)")
+            continue
+        git("update-ref", "-d", ref, repo=repo)
+        print(f"notes-day: deleted {name}, gone from the server")
 
 
 def in_progress(repo):
@@ -66,6 +103,7 @@ def main():
     target = latest
     current = git("symbolic-ref", "--quiet", "--short", "HEAD", check=False, repo=repo).stdout.strip()
     if current == target:
+        clean_up(repo)
         return
     # Where this checkout's commits start: what the server already has of its branch.
     # Anything after it was made here and not pushed: it must come along.
@@ -116,6 +154,7 @@ def main():
                 "conflict with it. They are still in `git stash list`: solve the conflicts "
                 "in the files, then `git stash drop`.")
     print(f"notes-day: now on {target}" + (f", with {late} late commit(s)" if late != "0" else ""))
+    clean_up(repo)
 
 
 if __name__ == "__main__":

@@ -262,6 +262,32 @@ def test_several_days_off(notes):
     assert "before leaving" in git(notes.bare, "show", f"day/{D4}:topic.md")
 
 
+def test_old_day_branches_are_cleaned_up_in_the_clones(notes):
+    append(notes.a, "topic.md", "monday\n")
+    assert notes.sync(notes.a).returncode == 0
+    notes.night(D2)
+    assert notes.day(notes.a).returncode == 0 and branch(notes.a) == f"day/{D2}"
+    # A branch made here and never pushed, with a commit of its own.
+    tree = git(notes.a, "rev-parse", "HEAD^{tree}")
+    mine = git(notes.a, "commit-tree", tree, "-p", "HEAD", "-m", "Only here")
+    git(notes.a, "branch", "day/2026-12-10", mine)
+    late = "2026-12-30"  # D1 and D2 are older than 14 days: deleted from the server
+    code, summary = notes.night(late)
+    assert code == 0 and summary["deleted"] == [D1, D2], summary
+    r = notes.day(notes.a)
+    assert r.returncode == 0, r.stderr
+    assert f"deleted day/{D1}" in r.stdout and f"deleted day/{D2}" in r.stdout
+    assert "kept day/2026-12-10" in r.stdout and "1 commit(s)" in r.stdout
+    local = git(notes.a, "for-each-ref", "--format=%(refname:short)", "refs/heads/day/").split()
+    assert local == ["day/2026-12-10", f"day/{late}"]  # the current one, and the unpushed
+    assert branch(notes.a) == f"day/{late}"
+    assert git(notes.a, "for-each-ref", "refs/remotes/origin/day/").count("\n") == 0  # pruned
+    # Again: nothing more to delete, still kept.
+    r = notes.day(notes.a)
+    assert "deleted" not in r.stdout and "kept day/2026-12-10" in r.stdout
+    assert git(notes.a, "config", "remote.origin.prune") == "true"
+
+
 def test_weekend_is_like_a_vacation(notes):
     # Every night has its day branch; Saturday and Sunday have no daily note.
     fri, sat, sun, mon = "2026-12-18", "2026-12-19", "2026-12-20", "2026-12-21"
