@@ -508,3 +508,38 @@ def test_a_note_made_the_day_before_still_gets_its_branch(notes):
     code, summary = notes.night(D2, "--daily-note")
     assert code == 0 and summary["created"] == D2 and summary["daily_note"] == "existed"
     assert git(notes.bare, "show", f"day/{D2}:{daily(D2)}") == mine.rstrip("\n")
+
+
+def test_no_daily_note_during_a_vacation(notes, tmp_path):
+    vacations = tmp_path / "vacations.json"
+    vacations.write_text(json.dumps([{"first": "2026-08-01", "last": "2026-08-20"},
+                                     {"first": D2, "last": D3}]))
+    code, summary = notes.night(D1, "--daily-note", "--vacations", vacations)
+    assert code == 0 and summary["daily_note"] == "created", summary
+    write(notes.a, "topic.md", "line 1 (Monday)\nline 2\nline 3\nline 4\n")
+    git(notes.a, "commit", "--quiet", "-am", "Monday's work")
+    assert notes.sync(notes.a).returncode == 0
+    for day in (D2, D3):  # the rest of the night's work goes on
+        code, summary = notes.night(day, "--daily-note", "--vacations", vacations)
+        assert code == 0 and summary["daily_note"] == "vacation", summary
+        assert summary["created"] == day
+        assert git(notes.bare, "rev-parse", f"day/{day}") == git(notes.bare, "rev-parse", "main")
+        assert daily(day) not in git(notes.bare, "ls-tree", "-r", "--name-only", f"day/{day}")
+    assert "Notes of " + D1 in notes.main_log()
+    # Back: the note links to the last one before the vacation.
+    code, summary = notes.night(D4, "--daily-note", "--vacations", vacations)
+    assert code == 0 and summary["daily_note"] == "created", summary
+    note = git(notes.bare, "show", f"day/{D4}:{daily(D4)}")
+    assert note.startswith(f"Note précédente : [[{D1}]]\n")
+    assert git(notes.bare, "show", f"day/{D4}:{daily(D1)}").splitlines()[1] == \
+        f"Note suivante : [[{D4}]]"
+
+
+def test_vacations_file_missing_or_unreadable(notes, tmp_path):
+    vacations = tmp_path / "vacations.json"
+    code, summary = notes.night(D1, "--daily-note", "--vacations", vacations)
+    assert summary["daily_note"] == "created" and "vacations_error" not in summary
+    vacations.write_text('[{"first": "2026-12-15"}]')
+    code, summary = notes.night(D2, "--daily-note", "--vacations", vacations)
+    assert code == 0 and summary["daily_note"] == "created"
+    assert summary["vacations_error"].startswith("KeyError")
