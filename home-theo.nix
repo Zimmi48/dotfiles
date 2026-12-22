@@ -225,6 +225,9 @@ in
         perl-ext-common = "default,matcher,font-size";
         url-launcher = "firefox";
         "matcher.button" = "1";
+        # A bell (e.g. Claude Code's terminal_bell notifications, also from
+        # an SSH session) marks the window urgent in i3.
+        urgentOnBell = true;
       };
     };
 
