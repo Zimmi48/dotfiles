@@ -7,11 +7,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797852232,
-        "narHash": "sha256-E9KJ4EiDwkDLUS6+T/SimMNuhFVnqQ0lBlP40eRYWfQ=",
+        "lastModified": 1797954089,
+        "narHash": "sha256-d7wVBQgiXHRFZeqPjDFxpBGXyaS6X8aGjvruInmKdYY=",
         "ref": "main",
-        "rev": "b7450bdd89d7383451a0cbc42c2c6b3f774cd13e",
-        "revCount": 307,
+        "rev": "e1ea15d10b06c3eaa222191e6f42b65f09d57826",
+        "revCount": 422,
         "type": "git",
         "url": "file:///home/theo/git/assistant"
       },
