@@ -88,14 +88,17 @@ in
     # The dashboard, on the tailnet only (config.toml: host 0.0.0.0, port
     # 8016).
     dashboard.firewallInterfaces = [ "tailscale0" ];
-    # Read-only search of the notes and of Thunderbird's local mail folders,
-    # as tools (MCP) for OpenClaw. Its keyword index is in the (impermanent)
-    # cache: after a reboot, it is rebuilt from scratch, which takes about a
-    # minute. Thunderbird must run here to keep the mail current. The notes
-    # are written on several machines: they are pulled (fast-forward only)
-    # before each refresh. After a deploy, restart it to run the new code.
+    # The MCP service (assistant-mcp): the search of the notes and of
+    # Thunderbird's local mail folders, and the calendars, as tools for the
+    # night run (127.0.0.1:8014) and for OpenClaw (127.0.0.1:8017, config.toml
+    # [mcp]; no token on loopback, so no ASSISTANT_MCP_TOKEN in secrets.env).
+    # Its keyword index is in the (impermanent) cache: after a reboot, it is
+    # rebuilt from scratch, which takes about a minute. Thunderbird must run
+    # here to keep the mail current. The notes are written on several
+    # machines: they are pulled (fast-forward only) before each refresh.
+    # After a deploy, restart it to run the new code.
+    mcp.enable = true;
     search = {
-      enable = true;
       inherit notesDir;
       pullNotes = true;
       thunderbirdDir = "${home}/.thunderbird";
@@ -105,15 +108,12 @@ in
     mailBlock.extraUnits = [ "notes-night" ];
   };
 
-  # The search server pulls the notes with the deploy key, from the central
-  # repository once the notes use day branches ("-": it may not exist yet;
-  # notes-sync then keeps the notes current anyway).
-  systemd.services.notes-mail-search = {
+  # The MCP service pulls the notes with the deploy key, from the central
+  # repository once the notes use day branches (the module binds it,
+  # notes.repository; notes-sync otherwise keeps the notes current anyway).
+  systemd.services.assistant-mcp = {
     environment.GIT_SSH_COMMAND = gitSshCommand;
-    serviceConfig.BindReadOnlyPaths = lib.mkAfter [
-      "-${notesBare}"
-      notesDeployKey
-    ];
+    serviceConfig.BindReadOnlyPaths = lib.mkAfter [ notesDeployKey ];
   };
 
   # Before the night run, every night: squash the day branches of the notes
@@ -174,7 +174,7 @@ in
     }
   ];
 
-  # By default Thunderbird only keeps INBOX up to date; the search server
+  # By default Thunderbird only keeps INBOX up to date; the MCP service
   # reads every local folder, so keep them all current.
   home-manager.users.theo.programs.thunderbird.settings."mail.server.default.check_all_folders_for_new" =
     true;
