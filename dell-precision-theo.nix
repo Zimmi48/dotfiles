@@ -503,13 +503,13 @@ in
 
   # The llama.cpp servers below (or their socket, for the on-demand one on
   # 8011) listen on all interfaces so that other tailnet devices can reach
-  # them (see home-theo.nix). They have no
-  # authentication of their own, so what keeps them private is the firewall:
+  # them (llama-vscode on 8012, see home-theo.nix; the router's web UI on
+  # 8011). They have no authentication of their own, so what keeps them
+  # private is the firewall:
   # their ports are opened on `tailscale0` only, never in
   # `networking.firewall.allowedTCPPorts` (this host sits on a public IP).
   networking.firewall.interfaces.tailscale0.allowedTCPPorts = [
     22
-    8010
     8011
     8012
     8015 # OpenClaw (below)
@@ -539,38 +539,7 @@ in
     cache-reuse = 256;
   };
 
-  # Second llama.cpp instance, for embeddings
-  systemd.services.llama-cpp-embedding =
-    lib.recursiveUpdate
-      (mkLlamaCppServer {
-        host = "0.0.0.0";
-        # This instance runs on the CPU only (`n-gpu-layers = 0` below, plus the GPU
-        # hidden through `CUDA_VISIBLE_DEVICES`); it still uses the shared
-        # CUDA-enabled package rather than a CPU-only build, to avoid
-        # building/fetching a second llama-cpp package.
-        port = 8010;
-        hf-repo = "nomic-ai/nomic-embed-text-v1.5-GGUF";
-        embedding = true;
-        n-gpu-layers = 0;
-        ctx-size = 2048;
-        ubatch-size = 2048;
-      })
-      {
-        description = "llama.cpp HTTP server (embedding model)";
-        serviceConfig = {
-          StateDirectory = "llama-cpp-embedding";
-          CacheDirectory = "llama-cpp-embedding";
-          WorkingDirectory = "/var/lib/llama-cpp-embedding";
-          Environment = [
-            "LLAMA_CACHE=/var/cache/llama-cpp-embedding"
-            # Even with `n-gpu-layers = 0`, a visible GPU gets a CUDA context (~200MB
-            # of VRAM) that the GPU models can't spare.
-            "CUDA_VISIBLE_DEVICES="
-          ];
-        };
-      };
-
-  # Third llama.cpp instance, for large models, started on demand by the
+  # Second llama.cpp instance, for large models, started on demand by the
   # units that need it. A 35B MoE model (3B active parameters) doesn't fit
   # in VRAM, so `--fit` (on by default) keeps part of its expert weights in
   # RAM, next to the FIM model.
@@ -758,12 +727,6 @@ in
     }
     {
       directory = "/var/cache/llama-cpp-large";
-      user = "llama-cpp";
-      group = "llama-cpp";
-      mode = "0755";
-    }
-    {
-      directory = "/var/cache/llama-cpp-embedding";
       user = "llama-cpp";
       group = "llama-cpp";
       mode = "0755";
