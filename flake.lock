@@ -13,12 +13,12 @@
         "rev": "8b55f7a2a8d2626b1f0a6481c090a2be5a2e63a8",
         "revCount": 551,
         "type": "git",
-        "url": "file:///home/theo/git/assistant"
+        "url": "ssh://git@gitlab.enst.fr/theo.zimmermann/assistant.git"
       },
       "original": {
         "ref": "main",
         "type": "git",
-        "url": "file:///home/theo/git/assistant"
+        "url": "ssh://git@gitlab.enst.fr/theo.zimmermann/assistant.git"
       }
     },
     "home-manager": {

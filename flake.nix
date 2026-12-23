@@ -23,7 +23,7 @@
     # branch of its local repository: `nix flake update assistant` after a
     # change of the module there. Its code itself runs from the deployed
     # checkout. Only fetched when a host imports assistant.nix.
-    assistant.url = "git+file:///home/theo/git/assistant?ref=main";
+    assistant.url = "git+ssh://git@gitlab.enst.fr/theo.zimmermann/assistant.git?ref=main";
     assistant.inputs.nixpkgs.follows = "nixpkgs";
   };
 
