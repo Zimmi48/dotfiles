@@ -66,7 +66,7 @@
         inherit unstable unfree-stable unfree-unstable;
         pinned-zotero = nixpkgs-zotero.legacyPackages.${system}.zotero;
         # Default model of the on-demand llama.cpp router on dell-precision,
-        # which its clients on every host must name in their requests. This
+        # which its clients (OpenClaw) must name in their requests. This
         # is the name the router gives it in its cache (see
         # dell-precision-theo.nix), not the one used to download it.
         llamaLargeModel = "unsloth/Qwen4-35B-A3B-GGUF:IQ3_XXS";

@@ -11,7 +11,6 @@
   lib,
   pkgs,
   vscode-extensions,
-  llamaLargeModel,
   pinned-zotero,
   assistant,
   ...
@@ -267,50 +266,27 @@ in
           "git.openRepositoryInParentFolders" = "always";
           "git.postCommitCommand" = "sync";
           "llama-vscode.ask_install_llamacpp" = false;
-          # Servers defined in dell-precision-theo.nix, reached over Tailscale
-          # (MagicDNS resolves the bare hostname; on dell-precision-theo
-          # itself, /etc/hosts resolves it to 127.0.0.2 instead).
+          # Only FIM autocompletion is used: no chat, tools nor embeddings
+          # endpoint (OpenClaw searches the notes now).
+          # The server is defined in dell-precision-theo.nix, reached over
+          # Tailscale (MagicDNS resolves the bare hostname; on
+          # dell-precision-theo itself, /etc/hosts resolves it to 127.0.0.2
+          # instead).
           "llama-vscode.endpoint" = "http://dell-precision-theo:8012";
-          "llama-vscode.endpoint_chat" = "http://dell-precision-theo:8011";
-          "llama-vscode.endpoint_tools" = "http://dell-precision-theo:8011"; # Identical to the chat model
-          "llama-vscode.endpoint_embeddings" = "http://dell-precision-theo:8010";
-          # The chat/tools server routes requests to the model they name: this
-          # is its default model. The other servers ignore this name.
-          "llama-vscode.ai_model" = llamaLargeModel;
           "llama-vscode.n_suffix" = 256; # Useful to get thread context when writing emails
-          "llama-vscode.agents_list" = [
-            {
-              name = "RAG agent";
-              description = "Answer questions about the repository using its indexed notes and source files.";
-              systemInstruction = [
-                "You are a read-only research assistant for the user's personal knowledge base."
-                "Your job is to answer questions using information contained in the repository."
-                ""
-                "IMPORTANT: For any question about the user's notes or repository, ALWAYS call search_source FIRST."
-                "Do not answer from general knowledge when the answer could be in the repository."
-                ""
-                "Use search_source to find relevant notes."
-                "Use read_file only when you need additional context from a file returned by search_source."
-                ""
-                "Never invent facts that are not supported by the repository."
-                "When the repository does not contain enough evidence, explicitly say that."
-              ];
-              tools = [
-                "search_source"
-                "read_file"
-              ];
-            }
-          ];
-          "llama-vscode.auto_memory_enabled" = false;
-          "llama-vscode.rag_enabled" = true;
-          # Force disabling all unnecessary tools
+          # Otherwise, the workspace's files are indexed on startup, for the
+          # agent's search_source tool only.
+          "llama-vscode.rag_enabled" = false;
+          # On startup, llama-vscode writes every tool_*_enabled setting to
+          # match the workspace's last selected agent, which fails (with an
+          # error message) on this read-only settings file unless they
+          # already match. These match the RAG agent that used to be
+          # configured here, still selected in the workspaces that used it.
           "llama-vscode.tool_ask_user_enabled" = false;
           "llama-vscode.tool_create_agent_enabled" = false;
-          "llama-vscode.tool_delegate_task_enabled" = false;
-          "llama-vscode.tool_update_todo_list_enabled" = false;
-          # llama-vscode insists setting these explicitly
           "llama-vscode.tool_custom_eval_tool_enabled" = false;
           "llama-vscode.tool_custom_tool_enabled" = false;
+          "llama-vscode.tool_delegate_task_enabled" = false;
           "llama-vscode.tool_delete_file_enabled" = false;
           "llama-vscode.tool_edit_file_enabled" = false;
           "llama-vscode.tool_get_diff_enabled" = false;
@@ -318,13 +294,13 @@ in
           "llama-vscode.tool_list_directory_enabled" = false;
           "llama-vscode.tool_llama_vscode_help_enabled" = false;
           "llama-vscode.tool_multi_edit_file_enabled" = false;
+          "llama-vscode.tool_read_file_enabled" = true;
           "llama-vscode.tool_regex_search_enabled" = false;
           "llama-vscode.tool_rename_symbol_enabled" = false;
           "llama-vscode.tool_run_terminal_command_enabled" = false;
-          "llama-vscode.tool_search_tools_enabled" = false;
-          # These are the only tools that are enabled
-          "llama-vscode.tool_read_file_enabled" = true;
           "llama-vscode.tool_search_source_enabled" = true;
+          "llama-vscode.tool_search_tools_enabled" = false;
+          "llama-vscode.tool_update_todo_list_enabled" = false;
           "search.followSymlinks" = false; # Avoid issues with VS Code search eating CPU and memory
           "terminal.integrated.defaultProfile.linux" = "bash";
           "window.restoreWindows" = "none";
