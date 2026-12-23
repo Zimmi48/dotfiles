@@ -4,7 +4,7 @@
 The night run squashes each day branch into `main` and creates a new one,
 `day/YYYY-MM-DD`. This moves the checkout there. Commits that came too late for
 the squash (made here, not yet pushed) are carried over onto the new branch,
-and uncommitted changes are kept. It never loses work: on a conflict it stops
+which then replaces the old one here, and uncommitted changes are kept. It never loses work: on a conflict it stops
 and says what to do; run it again once the conflict is solved.
 
 It also sets up the repository for the notes tools (idempotent): pull with
@@ -12,7 +12,9 @@ rebase, fetch with prune, and the `notes-merge` driver for Markdown files.
 
 Then it deletes the local day branches gone from the server (the night run deletes
 them there after 5 days), except the current one and those holding commits the
-server doesn't have: those are kept, and it says so.
+server doesn't have: those are kept, and it says so on lines starting with
+`notes-day: kept `, which notes-watch and the Foam launcher show as desktop
+notifications.
 """
 
 import subprocess
@@ -144,6 +146,10 @@ def main():
                 "--continue`, then notes-day again."
                 + (" Your uncommitted changes are in `git stash list`: `git stash pop` "
                    "once done." if stashed else ""))
+        # Its commits are all on the new branch now (the late ones as copies): without
+        # this, the old branch would be kept for them once gone from the server.
+        if current.startswith("day/"):
+            git("update-ref", "-d", f"refs/heads/{current}", head, check=False, repo=repo)
     else:
         git("reset", "--quiet", "--hard", f"origin/{target}", repo=repo)
     if stashed:

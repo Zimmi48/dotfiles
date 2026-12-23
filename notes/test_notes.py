@@ -279,6 +279,21 @@ def test_two_weeks_off_after_the_branch_is_deleted(notes):
         "monday a\nbefore leaving")
 
 
+def test_a_branch_whose_late_commits_were_carried_over_is_not_kept(notes):
+    append(notes.a, "topic.md", "monday a\n")
+    notes.sync(notes.a)
+    notes.night(D2)
+    append(notes.b, YEARLY, "- [ ] late b\n")
+    git(notes.b, "commit", "--quiet", "-am", "late")
+    assert notes.sync(notes.b).returncode == 0  # moves, with its late commit copied
+    assert git(notes.b, "branch", "--list", f"day/{D1}") == ""
+    assert notes.sync(notes.b).returncode == 0
+    notes.night("2026-12-21")
+    r = notes.day(notes.b)
+    assert r.returncode == 0 and "kept" not in r.stdout, r.stdout
+    assert "late b" in git(notes.bare, "show", f"day/2026-12-21:{YEARLY}")
+
+
 def test_old_day_branches_are_cleaned_up_in_the_clones(notes):
     append(notes.a, "topic.md", "monday\n")
     assert notes.sync(notes.a).returncode == 0

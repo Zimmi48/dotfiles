@@ -495,13 +495,18 @@ in
     # Desktop entry for launching VS Code with Foam notes
     # First moves the notes to today's branch (notes-day): only a conflict
     # needs attention, shown as a notification, and VSCodium opens anyway.
+    # A day branch it keeps (commits only here) is shown too, less urgently.
     foam = {
       name = "Foam";
       exec = toString (
         pkgs.writeShellScript "foam" ''
-          ${notes-tools}/bin/notes-day ${notesDir} >/dev/null 2>"$XDG_RUNTIME_DIR/notes-day.err" ||
+          if out=$(${notes-tools}/bin/notes-day ${notesDir} 2>"$XDG_RUNTIME_DIR/notes-day.err"); then
+            kept=$(printf '%s\n' "$out" | ${pkgs.gnused}/bin/sed -n 's/^notes-day: \(kept .*\)/\1/p')
+            [ -z "$kept" ] || ${pkgs.libnotify}/bin/notify-send "Notes: day branch kept" "$kept"
+          else
             ${pkgs.libnotify}/bin/notify-send --urgency=critical "Notes: not on today's branch" \
               "$(cat "$XDG_RUNTIME_DIR/notes-day.err")"
+          fi
           exec ${config.programs.vscodium.package}/bin/codium ${notesDir}
         ''
       );

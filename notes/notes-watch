@@ -4,6 +4,7 @@
 # machine that hosts it), a push there, such as an addition approved in the
 # assistant, also triggers it, so that it appears at once.
 # On a conflict, one desktop notification, then waits until it's solved.
+# A day branch kept by notes-day (when notes-sync moves to a new one): one too.
 set -u
 repo=$1
 events=(-e close_write -e moved_to -e moved_from -e delete -e create)
@@ -17,8 +18,16 @@ while :; do
   if inotifywait -q -q -r -t 60 "${events[@]}" --exclude '/\.git(/|$)' "${watched[@]}"; then
     while inotifywait -q -q -r -t 5 "${events[@]}" --exclude '/\.git(/|$)' "${watched[@]}"; do :; done
   fi
-  notes-sync "$repo"
-  if [ $? = 2 ]; then
+  out=$(notes-sync "$repo")
+  status=$?
+  [ -z "$out" ] || printf '%s\n' "$out"
+  # A day branch notes-day kept (it holds commits only here): say so, once a day.
+  kept=
+  while IFS= read -r line; do
+    [[ $line == "notes-day: kept "* ]] && kept+="${line#notes-day: }"$'\n'
+  done <<<"$out"
+  [ -z "$kept" ] || notify-send "Notes: day branch kept" "${kept%$'\n'}" || :
+  if [ $status = 2 ]; then
     [ -n "$notified" ] || notify-send --urgency=critical "Notes not synchronised" \
       "The same lines were changed on two machines. Nothing is lost: solve it in $repo (git pull), then it resumes."
     notified=1
