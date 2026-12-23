@@ -280,8 +280,10 @@ in
           # On startup, llama-vscode writes every tool_*_enabled setting to
           # match the workspace's last selected agent, which fails (with an
           # error message) on this read-only settings file unless they
-          # already match. These match the RAG agent that used to be
-          # configured here, still selected in the workspaces that used it.
+          # already match. These match what it writes in the notes' workspace
+          # (read_file, search_source and run_terminal_command on). They only
+          # concern its agent chat, which isn't used: autocompletion runs no
+          # tools.
           "llama-vscode.tool_ask_user_enabled" = false;
           "llama-vscode.tool_create_agent_enabled" = false;
           "llama-vscode.tool_custom_eval_tool_enabled" = false;
@@ -297,7 +299,7 @@ in
           "llama-vscode.tool_read_file_enabled" = true;
           "llama-vscode.tool_regex_search_enabled" = false;
           "llama-vscode.tool_rename_symbol_enabled" = false;
-          "llama-vscode.tool_run_terminal_command_enabled" = false;
+          "llama-vscode.tool_run_terminal_command_enabled" = true;
           "llama-vscode.tool_search_source_enabled" = true;
           "llama-vscode.tool_search_tools_enabled" = false;
           "llama-vscode.tool_update_todo_list_enabled" = false;
