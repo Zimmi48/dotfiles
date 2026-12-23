@@ -13,6 +13,7 @@
   vscode-extensions,
   llamaLargeModel,
   pinned-zotero,
+  assistant,
   ...
 }:
 
@@ -252,7 +253,10 @@ in
           ])
           ++ (with vscode-extensions.extensions.x86_64-linux.vscode-marketplace; [
             ondohotola.betterbird-external-editor
-          ]);
+          ])
+          # Opens the assistant's mid: links (email links in the notes) in
+          # the mail client: VSCodium can't open them on its own.
+          ++ [ assistant.packages.x86_64-linux.vscodium-mid-links ];
         userSettings = {
           "editor.unicodeHighlight.nonBasicASCII" = false;
           "editor.wordWrap" = "on";
