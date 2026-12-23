@@ -11,7 +11,7 @@ It also sets up the repository for the notes tools (idempotent): pull with
 rebase, fetch with prune, and the `notes-merge` driver for Markdown files.
 
 Then it deletes the local day branches gone from the server (the night run deletes
-them there after 14 days), except the current one and those holding commits the
+them there after 5 days), except the current one and those holding commits the
 server doesn't have: those are kept, and it says so.
 """
 

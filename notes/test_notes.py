@@ -262,6 +262,23 @@ def test_several_days_off(notes):
     assert "before leaving" in git(notes.bare, "show", f"day/{D4}:topic.md")
 
 
+def test_two_weeks_off_after_the_branch_is_deleted(notes):
+    # The laptop's branch is gone from the server: its late commit still follows.
+    append(notes.a, "topic.md", "monday a\n")
+    notes.sync(notes.a)
+    append(notes.a, "topic.md", "before leaving\n")
+    git(notes.a, "commit", "--quiet", "-am", "unpushed before leaving")
+    for n in range(15, 29):
+        code, summary = notes.night(f"2026-12-{n}")
+        assert code == 0, summary
+    assert git(notes.bare, "branch", "--list", f"day/{D1}") == ""
+    assert notes.sync(notes.a).returncode == 0
+    assert branch(notes.a) == "day/2026-12-28"
+    notes.sync(notes.a)
+    assert git(notes.bare, "show", "day/2026-12-28:topic.md").endswith(
+        "monday a\nbefore leaving")
+
+
 def test_old_day_branches_are_cleaned_up_in_the_clones(notes):
     append(notes.a, "topic.md", "monday\n")
     assert notes.sync(notes.a).returncode == 0
@@ -271,7 +288,7 @@ def test_old_day_branches_are_cleaned_up_in_the_clones(notes):
     tree = git(notes.a, "rev-parse", "HEAD^{tree}")
     mine = git(notes.a, "commit-tree", tree, "-p", "HEAD", "-m", "Only here")
     git(notes.a, "branch", "day/2026-12-10", mine)
-    late = "2026-12-30"  # D1 and D2 are older than 14 days: deleted from the server
+    late = "2026-12-21"  # D1 and D2 are older than 5 days: deleted from the server
     code, summary = notes.night(late)
     assert code == 0 and summary["deleted"] == [D1, D2], summary
     r = notes.day(notes.a)
@@ -332,7 +349,7 @@ def test_rerun_on_the_same_day_changes_nothing(notes):
 
 def test_old_branches_are_deleted(notes):
     notes.night(D2)
-    notes.night("2026-12-29")
+    notes.night("2026-12-20")  # D1 is 6 days old, D2 5: kept
     assert git(notes.bare, "branch", "--list", f"day/{D1}") == ""
     assert git(notes.bare, "branch", "--list", f"day/{D2}") != ""
 

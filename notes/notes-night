@@ -18,7 +18,7 @@ makes no daily note, as on a vacation day.
    `Suggestion-Id: <id>`) on the new `main`: drop the suggestions taken (cherry-picked:
    the trailer is in a squashed day) or declined (trailer `Declined-Suggestion: <id>`),
    keep the others. One that no longer applies is dropped and listed in `to_rewrite`.
-6. Delete day branches older than 14 days, once squashed.
+6. Delete day branches older than 5 days, once squashed.
 7. `--daily-note`: create today's note on today's branch
    with `foam daily --create` (the notes' own template, not filled in), and write
    `[[YYYY-MM-DD]]` after the previous note's empty `Note suivante :` line.
@@ -46,7 +46,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-KEEP_DAYS = 14
+KEEP_DAYS = 5
 SUGGESTIONS = "assistant/suggestions"
 NOTE = re.compile(r"daily/\d{4}/\d{2}/\d{4}-\d{2}-\d{2}\.md")
 
