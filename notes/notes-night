@@ -14,12 +14,8 @@ makes no daily note, as on a vacation day.
    each, with a trailer `Squashed-From: <tip>`. A day without changes makes no commit.
    Commits pushed to a day branch after its squash are carried over to today's branch.
 4. Create `day/<today>` from `main` and push both. Push `main` to `backup` too.
-5. Rebuild `assistant/suggestions` (one commit per suggestion, trailer
-   `Suggestion-Id: <id>`) on the new `main`: drop the suggestions taken (cherry-picked:
-   the trailer is in a squashed day) or declined (trailer `Declined-Suggestion: <id>`),
-   keep the others. One that no longer applies is dropped and listed in `to_rewrite`.
-6. Delete day branches older than 5 days, once squashed.
-7. `--daily-note`: create today's note on today's branch
+5. Delete day branches older than 5 days, once squashed.
+6. `--daily-note`: create today's note on today's branch
    with `foam daily --create` (the notes' own template, not filled in), and write
    `[[YYYY-MM-DD]]` after the previous note's empty `Note suivante :` line.
    None on a Saturday or Sunday. With `--vacations FILE` (the assistant's, written by its dashboard: a JSON list
@@ -27,7 +23,7 @@ makes no daily note, as on a vacation day.
    is made on a day of a vacation; the rest of the night's work goes on. The first
    note after a weekend or a vacation links back to the last one before. A missing file: no vacation; an
    unreadable one: the note is made, and the summary says why in `vacations_error`.
-8. `--day CHECKOUT`: move that checkout to today's branch (notes-day).
+7. `--day CHECKOUT`: move that checkout to today's branch (notes-day).
 
 The worktree is left at `origin/day/<today>`. Prints a JSON summary. Exit status 0,
 or 2 if something needs the owner (a conflict: the summary says which branch);
@@ -47,7 +43,6 @@ import tempfile
 from pathlib import Path
 
 KEEP_DAYS = 5
-SUGGESTIONS = "assistant/suggestions"
 NOTE = re.compile(r"daily/\d{4}/\d{2}/\d{4}-\d{2}-\d{2}\.md")
 
 
@@ -74,22 +69,6 @@ def day_branches(prefix, cwd):
     """{date: tip} of the day branches under a ref prefix such as refs/remotes/origin/day/."""
     return {ref[len(prefix):]: tip for ref, tip in refs(prefix, cwd).items()
             if len(ref) - len(prefix) == 10}
-
-
-def trailers(revs, cwd):
-    """[(commit, Suggestion-Id or None, Declined-Suggestion or None, reason)] in revs."""
-    fmt = ("%H%x1f%(trailers:key=Suggestion-Id,valueonly,separator=%x20)%x1f"
-           "%(trailers:key=Declined-Suggestion,valueonly,separator=%x20)%x1f%B%x1e")
-    out = git("log", "--reverse", f"--format={fmt}", *revs, cwd=cwd).stdout
-    result = []
-    for record in out.split("\x1e"):
-        if not record.strip():
-            continue
-        commit, taken, declined, body = record.strip("\n").split("\x1f")
-        reason = "\n".join(line for line in body.splitlines()[1:]
-                           if not line.startswith(("Declined-Suggestion:", "Suggestion-Id:"))).strip()
-        result.append((commit, taken.strip() or None, declined.strip() or None, reason))
-    return result
 
 
 def run(cmd, cwd):
@@ -143,11 +122,6 @@ def squash(wt, today, summary):
             git("reset", "--quiet", "--hard", main, cwd=wt)
             summary["conflicts"].append(f"day/{day}")
             return main, False
-        for commit, taken, declined, reason in trailers([tip, f"^{main}"], wt):
-            if taken:
-                summary["suggestions"]["taken"].append({"id": taken, "commit": commit})
-            if declined:
-                summary["suggestions"]["declined"].append({"id": declined, "reason": reason})
         if git("diff", "--cached", "--quiet", check=False, cwd=wt).returncode:
             # Dated like the day's last commit, not the night: the weekly review
             # and the search go by commit dates.
@@ -163,35 +137,6 @@ def squash(wt, today, summary):
         done[day] = tip
         git("update-ref", f"refs/notes-night/day/{day}", tip, cwd=wt)
     return main, True
-
-
-def rebuild_suggestions(wt, main_tip, summary):
-    """Put the open suggestions back on main, one commit each."""
-    old = rev(f"refs/remotes/origin/{SUGGESTIONS}", wt)
-    if not old:
-        return
-    s = summary["suggestions"]
-    closed = {e["id"] for e in s["taken"]} | {e["id"] for e in s["declined"]}
-    if not closed and git("merge-base", "--is-ancestor", main_tip, old, check=False,
-                          cwd=wt).returncode == 0:
-        return  # already on main, nothing to drop
-    git("checkout", "--quiet", "--detach", main_tip, cwd=wt)
-    for commit, sid, _, _ in trailers([old, f"^{main_tip}", "--no-merges"], wt):
-        if sid in closed:
-            continue
-        r = git("cherry-pick", "--allow-empty", commit, check=False, cwd=wt)
-        if r.returncode or not git("diff", "--quiet", "HEAD^", "HEAD", check=False, cwd=wt).returncode:
-            git("cherry-pick", "--abort", check=False, cwd=wt)
-            git("reset", "--quiet", "--hard", check=False, cwd=wt)
-            if r.returncode == 0:
-                git("reset", "--quiet", "--hard", "HEAD^", cwd=wt)
-            s["to_rewrite"].append(sid or commit)
-            continue
-        s["open"].append(sid or commit)
-    new = rev("HEAD", wt)
-    if new != old:
-        git("push", "--quiet", f"--force-with-lease=refs/heads/{SUGGESTIONS}:{old}", "origin",
-            f"{new}:refs/heads/{SUGGESTIONS}", cwd=wt)
 
 
 def daily_path(day):
@@ -293,8 +238,7 @@ def main():
     a = p.parse_args()
     wt, today = a.worktree, a.today
     summary = {"today": today, "squashed": [], "empty": [], "collected": [], "carried_over": [],
-               "deleted": [], "conflicts": [],
-               "suggestions": {"taken": [], "declined": [], "open": [], "to_rewrite": []}}
+               "deleted": [], "conflicts": []}
     if a.sync:
         r = run(["notes-sync", a.sync], cwd=wt)
         summary["sync"] = r.returncode
@@ -311,8 +255,6 @@ def main():
     if main_tip != old_main:
         git("push", "--quiet", "origin", f"{main_tip}:refs/heads/main", cwd=wt)
     git("push", "--quiet", "--prune", "origin", "refs/notes-night/*:refs/notes-night/*", cwd=wt)
-    if complete:
-        rebuild_suggestions(wt, main_tip, summary)
     branches = day_branches("refs/remotes/origin/day/", wt)
     if complete and today not in branches:
         git("push", "--quiet", "origin", f"{main_tip}:refs/heads/day/{today}", cwd=wt)

@@ -8,7 +8,6 @@ and `a` and `b` two laptops. Run: pytest notes/test_notes.py
 import json
 import os
 import subprocess
-import time
 from pathlib import Path
 
 import pytest
@@ -463,64 +462,6 @@ def test_backup_conflict_stops_the_night(notes, tmp_path):
     assert git(notes.bare, "rev-parse", "main") == main_before
     assert git(notes.bare, "branch", "--list", f"day/{D2}") == ""
     assert git(backup, "branch", "--list", f"day/{D1}") != ""  # kept until solved
-
-
-def suggest(notes, sid, name, text, subject):
-    """The assistant adds a suggestion, as one commit on assistant/suggestions."""
-    wt = notes.wt
-    git(wt, "fetch", "--quiet", "origin")
-    base = ("origin/assistant/suggestions"
-            if git(wt, "rev-parse", "--verify", "--quiet", "origin/assistant/suggestions",
-                   check=False) else "origin/main")
-    git(wt, "checkout", "--quiet", "--detach", base)
-    write(wt, name, text)
-    git(wt, "add", "-A")
-    git(wt, "commit", "--quiet", "-m", f"{subject}\n\nBecause.\n\nSuggestion-Id: {sid}")
-    git(wt, "push", "--quiet", "origin", "HEAD:refs/heads/assistant/suggestions")
-    git(wt, "checkout", "--quiet", "--detach", f"origin/day/{D1}")
-
-
-def review(repo, answers, *args):
-    return subprocess.run([str(HERE / "notes-review"), *args, str(repo)], input=answers,
-                          capture_output=True, text=True)
-
-
-def test_suggestions_taken_declined_and_left(notes):
-    suggest(notes, "s1", "skill.md", "a new skill\n", "Add a skill")
-    suggest(notes, "s2", "other.md", "something else\n", "Add another note")
-    suggest(notes, "s3", "later.md", "for later\n", "Add a third note")
-    assert review(notes.a, "", "--list").stdout.count("Add ") == 3
-    r = review(notes.a, "t\nd\nnot useful\nl\n")
-    assert r.returncode == 0, r.stderr
-    assert (notes.a / "skill.md").exists() and not (notes.a / "other.md").exists()
-    assert review(notes.a, "", "--list").stdout.strip().split(" ", 1)[1] == "Add a third note"
-    code, summary = notes.night(D2)
-    assert code == 0, summary
-    s = summary["suggestions"]
-    assert [e["id"] for e in s["taken"]] == ["s1"]
-    assert s["declined"] == [{"id": "s2", "reason": "not useful"}]
-    assert s["open"] == ["s3"] and s["to_rewrite"] == []
-    assert git(notes.bare, "show", "main:skill.md") == "a new skill"
-    log = git(notes.bare, "log", "--format=%s", "main..assistant/suggestions")
-    assert log == "Add a third note"
-    assert git(notes.bare, "merge-base", "main", "assistant/suggestions") == \
-        git(notes.bare, "rev-parse", "main")
-    # Rerun (a second later, so that a rewritten commit would differ): nothing changes.
-    time.sleep(1.1)
-    before = git(notes.bare, "rev-parse", "assistant/suggestions")
-    notes.night(D2)
-    assert git(notes.bare, "rev-parse", "assistant/suggestions") == before
-
-
-def test_a_suggestion_that_no_longer_applies_is_to_rewrite(notes):
-    suggest(notes, "s1", "topic.md", "line 1\nsuggested\nline 3\nline 4\n", "Change topic")
-    write(notes.a, "topic.md", "line 1\nedited by hand\nline 3\nline 4\n")
-    notes.sync(notes.a)
-    code, summary = notes.night(D2)
-    assert summary["suggestions"]["to_rewrite"] == ["s1"]
-    assert summary["suggestions"]["open"] == []
-    assert git(notes.bare, "rev-parse", "assistant/suggestions") == \
-        git(notes.bare, "rev-parse", "main")
 
 
 def daily(day):

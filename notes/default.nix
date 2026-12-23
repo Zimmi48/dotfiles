@@ -1,7 +1,7 @@
 # Tools of the notes repository, for every machine: commit at save and sync
 # (notes-sync, run by notes-watch), day branches (notes-day), merge driver
-# (notes-merge), suggestions (notes-review), and the forced command of the
-# laptops' SSH keys (notes-git-shell).
+# (notes-merge), and the forced command of the laptops' SSH keys
+# (notes-git-shell).
 # passthru.night: notes-night, the night run on dell-precision only, which
 # squashes the day branches and creates the daily note (foam-cli).
 # Tests of both: passthru.tests.
@@ -53,7 +53,6 @@ let
     "notes-day"
     "notes-git-shell"
     "notes-merge"
-    "notes-review"
     "notes-sync"
     "notes-watch"
   ];
