@@ -22,7 +22,8 @@
     # The personal assistant's NixOS module (assistant.nix), from the main
     # branch of its local repository: `nix flake update assistant` after a
     # change of the module there. Its code itself runs from the deployed
-    # checkout. Only fetched when a host imports assistant.nix.
+    # checkout. Every host also takes its notes tools and its VSCodium mid:
+    # links from it (home-theo.nix).
     assistant.url = "git+ssh://git@gitlab.enst.fr/theo.zimmermann/assistant.git?ref=main";
     assistant.inputs.nixpkgs.follows = "nixpkgs";
   };
@@ -121,13 +122,6 @@
       };
     in
     {
-      packages.${system}.notes-tools = nixpkgs.legacyPackages.${system}.callPackage ./notes { };
-      checks.${system} = self.packages.${system}.notes-tools.tests // {
-        notes-bare-guard = import ./tests/notes-bare-guard.nix {
-          pkgs = nixpkgs.legacyPackages.${system};
-        };
-      };
-
       nixosConfigurations = {
         "telecom-laptop-theo" = nixpkgs.lib.nixosSystem {
           inherit system specialArgs;

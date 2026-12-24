@@ -22,20 +22,8 @@
 let
   home = config.users.users.theo.home;
   notesDir = "${home}/git/notes";
-  # The central notes repository (bare), which the laptops push to, and the
-  # worktree of ~/git/notes where notes-night squashes (detached HEAD).
+  # The central notes repository (bare), which the laptops push to.
   notesBare = "${home}/git/notes.git";
-  notesWorktree = "${home}/git/notes-assistant";
-  notes-tools = pkgs.callPackage ./notes { };
-  # A push to the central repository only writes objects and refs: what git
-  # runs or reads as settings there (hooks, among them the update hook that
-  # guards `main`, config, info/) stays read-only for the units that push.
-  # "-": it may not exist yet. (The module does the same for its units.)
-  notesBareGuards = [
-    "-${notesBare}/hooks"
-    "-${notesBare}/config"
-    "-${notesBare}/info"
-  ];
   # GitHub's host key (https://api.github.com/meta): with its home hidden,
   # ssh doesn't see the user's known_hosts.
   githubKnownHosts = pkgs.writeText "github-known-hosts" ''
@@ -58,8 +46,6 @@ let
     "-o"
     "UserKnownHostsFile=${githubKnownHosts}"
   ];
-  # The sandbox of the assistant's units, for notes-night.
-  confinement = config.services.assistant.hardening;
 in
 {
   imports = [ assistant.nixosModules.default ];
@@ -81,6 +67,22 @@ in
     # through the assistant's clone, /var/lib/assistant/notes, which pushes
     # there.
     notes.repository = notesBare;
+    # Before the night run, every night (assistant-notes-night, which
+    # assistant-night pulls in): commit and push ~/git/notes, squash the day
+    # branches into `main`, start today's with its daily note from the Foam
+    # template (not filled in; none on days off nor during the vacations set
+    # on the dashboard), push `main` to `backup` (GitHub, with the deploy
+    # key), and move ~/git/notes to today's branch. It works in its own clone,
+    # /var/lib/assistant/notes-night; its summary is on the dashboard. Does
+    # nothing until the central repository, ~/git/notes.git, exists.
+    notes.night = {
+      enable = true;
+      dailyNote = true;
+      syncCheckout = notesDir;
+      backup = "git@github.com:Zimmi48/notes";
+      environment.GIT_SSH_COMMAND = gitSshCommand;
+      readOnlyPaths = [ notesDeployKey ];
+    };
     # Addresses on the LAN or the tailnet that the night run needs (e.g. a
     # model server's tailnet address); everything else private is denied to
     # it.
@@ -103,9 +105,6 @@ in
       pullNotes = true;
       thunderbirdDir = "${home}/.thunderbird";
     };
-    # Nothing these units run can send an email (ports 25, 465 and 587):
-    # the module's, and notes-night.
-    mailBlock.extraUnits = [ "notes-night" ];
   };
 
   # The MCP service pulls the notes with the deploy key, from the central
@@ -114,55 +113,6 @@ in
   systemd.services.assistant-mcp = {
     environment.GIT_SSH_COMMAND = gitSshCommand;
     serviceConfig.BindReadOnlyPaths = lib.mkAfter [ notesDeployKey ];
-  };
-
-  # Before the night run, every night: squash the day branches of the notes
-  # into `main`, start today's with its daily note from the Foam template
-  # (not filled in), push `main` to `backup` (GitHub, with the deploy key),
-  # and move ~/git/notes to today's branch (notes/notes-night). No daily note
-  # on Saturdays and Sundays, nor on the days of the owner's vacations, which
-  # the assistant's dashboard writes to /var/lib/assistant/vacations.json;
-  # the rest goes on.
-  # It works in a worktree of ~/git/notes kept for it, ~/git/notes-assistant.
-  # Its summary, for the assistant: /var/lib/assistant/notes-night.json.
-  # Does nothing until the central repository, ~/git/notes.git, exists.
-  systemd.services.notes-night = {
-    description = "Notes: squash the day branches, start today's";
-    unitConfig.ConditionPathExists = [
-      notesBare
-      notesWorktree
-    ];
-    wants = [ "network-online.target" ];
-    after = [ "network-online.target" ];
-    before = [ "assistant-night.service" ];
-    environment.GIT_SSH_COMMAND = gitSshCommand;
-    # No MemoryDenyWriteExecute: its foam-cli runs on Node.js (a JIT).
-    serviceConfig = confinement // {
-      Type = "oneshot";
-      # 2: a conflict, written in the summary for the dashboard.
-      SuccessExitStatus = 2;
-      ExecStart = pkgs.writeShellScript "notes-night" ''
-        ${notes-tools.night}/bin/notes-night ${notesWorktree} --daily-note \
-          --vacations /var/lib/assistant/vacations.json \
-          --sync ${notesDir} --day ${notesDir} \
-          > /var/lib/assistant/notes-night.json.new
-        status=$?
-        mv /var/lib/assistant/notes-night.json.new /var/lib/assistant/notes-night.json
-        exit $status
-      '';
-      StateDirectory = "assistant";
-      StateDirectoryMode = "0700";
-      BindPaths = [
-        notesDir
-        notesBare
-        notesWorktree
-      ];
-      BindReadOnlyPaths = confinement.BindReadOnlyPaths ++ [ notesDeployKey ] ++ notesBareGuards;
-    };
-  };
-  systemd.timers.notes-night = {
-    wantedBy = [ "timers.target" ];
-    timerConfig.OnCalendar = "*-*-* 03:30:00";
   };
 
   environment.persistence."/persist".directories = [

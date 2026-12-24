@@ -819,9 +819,9 @@ in
   # they may only fetch from and push to the central notes repository.
   users.users.theo.openssh.authorizedKeys.keys =
     let
-      notes-tools = pkgs.callPackage ./notes { };
+      notes-git-shell = pkgs.callPackage ./notes { };
     in
-    map (
-      key: ''restrict,command="${notes-tools}/bin/notes-git-shell /home/theo/git/notes.git" ${key}''
-    ) (import ./notes/laptop-keys.nix);
+    map (key: ''restrict,command="${lib.getExe notes-git-shell} /home/theo/git/notes.git" ${key}'') (
+      import ./notes/laptop-keys.nix
+    );
 }

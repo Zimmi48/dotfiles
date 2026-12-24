@@ -7,11 +7,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798075621,
-        "narHash": "sha256-m5MHYn8FoMeOOp7MAQbPnLsfviAY3koRlYL7Nrgrecw=",
+        "lastModified": 1798166380,
+        "narHash": "sha256-qg54UEfMVF+kggt1M6R1T/imiQpjb/+b+W91rEkEpwE=",
         "ref": "main",
-        "rev": "b51db424c4c89f00c8b77d370235cd297662a808",
-        "revCount": 581,
+        "rev": "5c8c25ec777549e768001f071f952899d4e03159",
+        "revCount": 704,
         "type": "git",
         "url": "ssh://git@gitlab.enst.fr/theo.zimmermann/assistant.git"
       },

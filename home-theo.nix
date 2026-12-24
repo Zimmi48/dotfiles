@@ -17,7 +17,8 @@
 }:
 
 let
-  notes-tools = pkgs.callPackage ./notes { };
+  # The notes tools, from the assistant (its nix/notes-tools).
+  notes-tools = assistant.packages.x86_64-linux.notes-tools;
   notesDir = "${config.home.homeDirectory}/git/notes";
 in
 {
@@ -428,9 +429,9 @@ in
     };
   };
 
-  # Commits and pushes the notes a few seconds after each save, and pulls every
-  # minute (notes-sync, in notes/). Does nothing until the notes are on a day
-  # branch (day/YYYY-MM-DD), nor on a machine without them.
+  # Commits and pushes the notes a few seconds after each save, and pulls
+  # every minute (notes-sync, from the assistant). Does nothing until the
+  # notes are on a day branch (day/YYYY-MM-DD), nor on a machine without them.
   systemd.user.services.notes-sync = {
     Unit.Description = "Commit, pull and push the notes";
     Service = {
