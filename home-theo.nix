@@ -248,9 +248,23 @@ in
             foam.foam-vscode
             yzhang.markdown-all-in-one # Recommended by Foam
           ])
-          ++ (with vscode-extensions.extensions.x86_64-linux.open-vsx; [
-            ggml-org.llama-vscode
-          ])
+          ++ [
+            # On startup, llama-vscode reselects each workspace's last agent
+            # and writes every tool_*_enabled setting to match it, which
+            # fails (with an error message) on this read-only settings file
+            # whenever they differ, and the agents differ between
+            # workspaces. Those settings only concern its agent chat, which
+            # isn't used (autocompletion runs no tools), so it no longer
+            # writes them. --replace-fail makes an update that changes this
+            # code fail the build instead of bringing the errors back.
+            (vscode-extensions.extensions.x86_64-linux.open-vsx.ggml-org.llama-vscode.overrideAttrs (old: {
+              postInstall = (old.postInstall or "") + ''
+                substituteInPlace $out/share/vscode/extensions/ggml-org.llama-vscode/dist/extension.js \
+                  --replace-fail 'await this.app.configuration.updateConfigValue(`tool_''${o}_enabled`,e.tools?.includes(o)??!1)' 'void 0' \
+                  --replace-fail 'for(let i of t)this.app.configuration.updateConfigValue(`tool_''${i}_enabled`,!0);' ';'
+              '';
+            }))
+          ]
           ++ (with vscode-extensions.extensions.x86_64-linux.vscode-marketplace; [
             ondohotola.betterbird-external-editor
           ])
@@ -278,32 +292,6 @@ in
           # Otherwise, the workspace's files are indexed on startup, for the
           # agent's search_source tool only.
           "llama-vscode.rag_enabled" = false;
-          # On startup, llama-vscode writes every tool_*_enabled setting to
-          # match the workspace's last selected agent, which fails (with an
-          # error message) on this read-only settings file unless they
-          # already match. These match what it writes in the notes' workspace
-          # (read_file, search_source and run_terminal_command on). They only
-          # concern its agent chat, which isn't used: autocompletion runs no
-          # tools.
-          "llama-vscode.tool_ask_user_enabled" = false;
-          "llama-vscode.tool_create_agent_enabled" = false;
-          "llama-vscode.tool_custom_eval_tool_enabled" = false;
-          "llama-vscode.tool_custom_tool_enabled" = false;
-          "llama-vscode.tool_delegate_task_enabled" = false;
-          "llama-vscode.tool_delete_file_enabled" = false;
-          "llama-vscode.tool_edit_file_enabled" = false;
-          "llama-vscode.tool_get_diff_enabled" = false;
-          "llama-vscode.tool_get_errors_enabled" = false;
-          "llama-vscode.tool_list_directory_enabled" = false;
-          "llama-vscode.tool_llama_vscode_help_enabled" = false;
-          "llama-vscode.tool_multi_edit_file_enabled" = false;
-          "llama-vscode.tool_read_file_enabled" = true;
-          "llama-vscode.tool_regex_search_enabled" = false;
-          "llama-vscode.tool_rename_symbol_enabled" = false;
-          "llama-vscode.tool_run_terminal_command_enabled" = true;
-          "llama-vscode.tool_search_source_enabled" = true;
-          "llama-vscode.tool_search_tools_enabled" = false;
-          "llama-vscode.tool_update_todo_list_enabled" = false;
           "search.followSymlinks" = false; # Avoid issues with VS Code search eating CPU and memory
           "terminal.integrated.defaultProfile.linux" = "bash";
           "window.restoreWindows" = "none";
